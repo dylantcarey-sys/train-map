@@ -1671,6 +1671,7 @@ async function flush(id) {
   S.dirty.delete(id); S.saving.add(id); showSave();
   // a train with any timed stop counts as started: "Not started" becomes "In progress" on its own
   if (!w.progress && !_isDeleted(w) && !futureRR(w) && (w.stops || []).some(s => s.stationId && (s.arr || s.dep))) w.progress = "working";
+  tagMixedOnJoin(w, S.trains.get(id));
   const { id: _, _deleted, ...full } = w;
   const body = compactTrain(full);
   body.updatedAt = new Date().toISOString();
@@ -1764,9 +1765,16 @@ const tableName = t => `${t.rr || "?"} · ${tlab(t)}`;
 const TSTATUS = [["todo", "Not started"], ["working", "In progress"], ["done", "Completed"]];
 // a table's kind of service (Dylan, Nov 24): passenger trains (the default), suburban/commuter or freight only. The last two list stations only
 // (rows from the station layer), with no trains entered, so a table with no trains isn't waiting on anything.
-const T_SERVICE = [["", "Passenger trains"], ["commuter", "Suburban / commuter: stations only, no train detail"], ["freight", "Freight only: stations only"]];
+const T_SERVICE = [["", "Passenger trains"], ["mixed", "Mixed trains (passengers on freight trains): its trains get the Mixed service tag"], ["commuter", "Suburban / commuter: stations only, no train detail"], ["freight", "Freight only: stations only"]];
 const stationsOnly = t => t?.service === "commuter" || t?.service === "freight";
-const T_SERVICE_SHORT = { "": "Passenger", commuter: "Commuter", freight: "Freight" };
+const T_SERVICE_SHORT = { "": "Passenger", mixed: "Mixed", commuter: "Commuter", freight: "Freight" };
+// a train put on a Mixed table (Dylan, Nov 29) takes the Mixed service tag (once, when it joins: the tag can still be taken off by hand)
+const mixedTables = () => new Set(S.tables.filter(t => t.service === "mixed").map(t => t.id));
+function tagMixedOnJoin(w, prev) {
+  if (w.copyOf || _isDeleted(w) || (w.tags || []).includes("mixed")) return;
+  const mt = mixedTables(); if (!mt.size) return;
+  if (Object.keys(w.tables || {}).some(k => mt.has(k) && !prev?.tables?.[k])) w.tags = [...(w.tags || []), "mixed"];
+}
 const tServiceLabel = t => t?.service === "commuter" ? "suburban/commuter service (stations only)" : t?.service === "freight" ? "freight only (stations only)" : "";
 const tStatusOf = (t, nTrains) => t.status || (nTrains || (stationsOnly(t) && (t.rows || []).length) ? "working" : "todo");
 const tStatusSelect = (t, nTrains, attrs) => `<select ${attrs} class="tstat ts-${tStatusOf(t, nTrains)}" aria-label="Status of this table">${TSTATUS.map(([k, l]) => `<option value="${k}" ${k === tStatusOf(t, nTrains) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
@@ -3407,6 +3415,8 @@ function tableDialog(existing) {
     try { await S.db.doc(`${tablesPath()}/${id}`).set(body); } catch { return "Couldn't save the table."; }
     const picked = [...document.querySelectorAll("#dRosterList [data-rpick]:checked")].map(c => c.dataset.rpick);
     if (!existing && picked.length) { let ord = Date.now(); for (const tid of picked) { const w = edit(tid); w.tables = { ...(w.tables || {}), [id]: { order: ord++, status: "created" } }; } }
+    // made Mixed: its trains take the Mixed service tag
+    if (body.service === "mixed" && existing?.service !== "mixed") for (const x of allTrainDocs()) if (x.tables?.[id] && !x.copyOf && !(x.tags || []).includes("mixed")) { const w = edit(x.id); w.tags = [...(w.tags || []), "mixed"]; }
     S.tableId = id; LS.set("table", id); render();
   });
   const pagePrefill = () => { if (existing || $("dPage").value.trim()) return; const r = S.railroads.find(x => x.abbrev === $("dRR").value); const pr = r && rrPageRange(S.sourceId, r); if (pr) $("dPage").value = String(pr[0]); };
@@ -3579,7 +3589,8 @@ function tablesLinesDialog(r) {
       // service changed on tables already entered (not for a freight-only railroad: its tables are lines)
       if (!fr) { const done = new Set(); for (const x of u) { const t = tblFor(x.no, x.title); if (!t || done.has(t.id)) continue; done.add(t.id); if ((t.service || "") === (x.service || "")) continue;
         remember(`${tablesPath()}/${t.id}`, t); const tb = structuredClone(t); if (x.service) tb.service = x.service; else delete tb.service;
-        const j = S.tables.findIndex(q => q.id === tb.id); if (j >= 0) S.tables[j] = tb; await saveTable(tb); nSvc++; } }
+        const j = S.tables.findIndex(q => q.id === tb.id); if (j >= 0) S.tables[j] = tb; await saveTable(tb); nSvc++;
+        if (tb.service === "mixed") for (const y of allTrainDocs()) if (y.tables?.[tb.id] && !y.copyOf && !(y.tags || []).includes("mixed")) { const w = edit(y.id); w.tags = [...(w.tags || []), "mixed"]; } } }
       let nDel = 0; if (delEmpty) for (const t of emptyTbls()) { await S.db.doc(`${tablesPath()}/${t.id}`).delete(); nDel++; }
       notice(`Saved ${lines.length} line${lines.length === 1 ? "" : "s"}${made.length ? `, ${made.length} new timetable${made.length === 1 ? "" : "s"}` : ""}${nDel ? `; removed ${nDel} empty timetable${nDel === 1 ? "" : "s"} (now lines)` : ""}${nSvc ? `; service changed on ${nSvc} table${nSvc === 1 ? "" : "s"}` : ""}.`);
     } catch { return "Couldn't save. Nothing may have changed: close this and try again."; }
@@ -3667,7 +3678,7 @@ function bulkTablesDialog(r) {
   function draw(focus) {
     $("bkRows").innerHTML = rows.map((x, i) => `<tr><td>${cell(i, "no", "4em", "No.")}</td><td>${cell(i, "page", "4em", "Page")}</td><td>${cell(i, "title", "20em", "e.g. Chicago and Los Angeles")}</td><td>${cell(i, "date", "10em", "e.g. January, 1971")}</td>
       <td><select data-bk="${i}" data-bkk="tz" aria-label="Time zone" style="min-width:4.5em">${TZS.map(z => `<option ${z === x.tz ? "selected" : ""}>${z}</option>`).join("")}</select></td>
-      <td><select data-bk="${i}" data-bkk="service" aria-label="Service" title="Passenger trains, suburban/commuter (stations only) or freight only (stations only)">${T_SERVICE.map(([v]) => `<option value="${v}" ${v === (x.service || "") ? "selected" : ""}>${T_SERVICE_SHORT[v]}</option>`).join("")}</select></td>
+      <td><select data-bk="${i}" data-bkk="service" aria-label="Service" title="Passenger trains, mixed trains, suburban/commuter (stations only) or freight only (stations only)">${T_SERVICE.map(([v]) => `<option value="${v}" ${v === (x.service || "") ? "selected" : ""}>${T_SERVICE_SHORT[v]}</option>`).join("")}</select></td>
       <td style="text-align:center"><input type="checkbox" data-bk="${i}" data-bkk="condensed" aria-label="Condensed table" ${x.condensed ? "checked" : ""}></td>
       <td class="rowbtns"><button type="button" class="ghost danger" data-bkdel="${i}" aria-label="Remove row" ${rows.length === 1 ? "disabled" : ""}>✕</button></td></tr>`).join("");
     const n = rows.filter(x => x.no || x.title || x.page || x.date).length;
