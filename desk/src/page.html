@@ -1303,9 +1303,9 @@ const tableName = t => `${t.rr || "?"} · ${tlab(t)}`;
 const TSTATUS = [["todo", "Not started"], ["working", "In progress"], ["done", "Completed"]];
 // a table's kind of service (Dylan, Nov 24): passenger trains (the default), suburban/commuter or freight only. The last two list stations only
 // (rows from the station layer), with no trains entered, so a table with no trains isn't waiting on anything.
-const T_SERVICE = [["", "Passenger trains"], ["mixed", "Mixed trains (passengers on freight trains): its trains get the Mixed service tag"], ["commuter", "Suburban / commuter: stations only, no train detail"], ["freight", "Freight only: stations only"]];
-const stationsOnly = t => t?.service === "commuter" || t?.service === "freight";
-const T_SERVICE_SHORT = { "": "Passenger", mixed: "Mixed", commuter: "Commuter", freight: "Freight" };
+const T_SERVICE = [["", "Passenger trains"], ["mixed", "Mixed trains (passengers on freight trains): its trains get the Mixed service tag"], ["mixedStations", "Mixed trains, no times printed (\"consult agent\"): stations only"], ["commuter", "Suburban / commuter: stations only, no train detail"], ["freight", "Freight only: stations only"]];
+const stationsOnly = t => t?.service === "commuter" || t?.service === "freight" || t?.service === "mixedStations";
+const T_SERVICE_SHORT = { "": "Passenger", mixed: "Mixed", mixedStations: "Mixed, no times", commuter: "Commuter", freight: "Freight" };
 // a train put on a Mixed table (Dylan, Nov 29) takes the Mixed service tag (once, when it joins: the tag can still be taken off by hand)
 const mixedTables = () => new Set(S.tables.filter(t => t.service === "mixed").map(t => t.id));
 function tagMixedOnJoin(w, prev) {
@@ -1313,7 +1313,7 @@ function tagMixedOnJoin(w, prev) {
   const mt = mixedTables(); if (!mt.size) return;
   if (Object.keys(w.tables || {}).some(k => mt.has(k) && !prev?.tables?.[k])) w.tags = [...(w.tags || []), "mixed"];
 }
-const tServiceLabel = t => t?.service === "commuter" ? "suburban/commuter service (stations only)" : t?.service === "freight" ? "freight only (stations only)" : "";
+const tServiceLabel = t => t?.service === "commuter" ? "suburban/commuter service (stations only)" : t?.service === "mixedStations" ? "mixed trains with no times printed (stations only)" : t?.service === "freight" ? "freight only (stations only)" : "";
 const tStatusOf = (t, nTrains) => t.status || (nTrains || (stationsOnly(t) && (t.rows || []).length) ? "working" : "todo");
 const tStatusSelect = (t, nTrains, attrs) => `<select ${attrs} class="tstat ts-${tStatusOf(t, nTrains)}" aria-label="Status of this table">${TSTATUS.map(([k, l]) => `<option value="${k}" ${k === tStatusOf(t, nTrains) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 // mark every train on a table Done at once (Dylan, Nov 22: LIRR Tables 2–3 copied as printed from April). This table's entry is marked complete
@@ -2921,7 +2921,7 @@ function tableDialog(existing) {
       </fieldset>
       ${existing ? "" : `<fieldset id="dRosterBox" style="grid-column:1/-1" hidden><legend>Trains of this railroad not yet on a table</legend><p class="small muted" style="margin:0 0 4px">Trains of this railroad that aren't on a table yet. Tick the ones this table prints; they become its columns.</p><div id="dRosterList" style="max-height:180px;overflow:auto"></div></fieldset>`}
       <label class="f" style="grid-column:1/-1"><span>Service</span><select id="dService">${T_SERVICE.map(([k, l]) => `<option value="${k}" ${(t.service || "") === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-      <p class="small muted" style="grid-column:1/-1;margin:-4px 0 0">Suburban/commuter and freight-only tables list their stations (add them in the Timetable grid, matched to the station layer) and take no trains, so an empty train list isn't flagged.</p>
+      <p class="small muted" style="grid-column:1/-1;margin:-4px 0 0">Suburban/commuter, freight-only and mixed-with-no-times tables list their stations (add them in the Timetable grid, matched to the station layer) and take no trains, so an empty train list isn't flagged.</p>
       <label class="row small" style="grid-column:1/-1;gap:6px;align-items:flex-start"><input type="checkbox" id="dCondensed" ${t.condensed ? "checked" : ""}> <span><b>Condensed table</b> <span class="muted">(a summary box, like the Condensed Schedule of Florida Train). Not every leg shows an arrival or departure time or a train number, so missing times aren't flagged on this table.</span></span></label>
       <label class="f" style="grid-column:1/-1"><span>Table notes</span><textarea id="dTNotes" rows="2" placeholder="Other footnotes for this table">${esc(t.notes || "")}</textarea></label>
       <label class="f" style="grid-column:1/-1"><span>Follow-up</span><textarea id="dTFollow" rows="2" placeholder="Something still to do on this table, e.g. connecting trains printed on it aren't entered yet (shows on the table and in Home's Needs a look until cleared)">${esc(t.followUp || "")}</textarea></label>
@@ -5695,7 +5695,7 @@ async function renderHome() {
       const nSt = trs.reduce((a, tr) => a + (tr.stops || []).filter(s => s.tableId === t.id && s.stationId && !s.pass).length, 0);
       const go = m => esc(JSON.stringify({ source: d.src.id, table: t.id, train: "", mode: m }));
       const gk = d.src.id + "|" + (t.rr || "");
-      return `<tr data-rrg="${esc(gk)}" ${opened.has(gk) ? "" : "hidden"}><td><button class="linkish" data-go='${go("grid")}'><b>${tLabel(t)}</b></button>${stationsOnly(t) ? ` <span class="small muted" title="${esc(tServiceLabel(t))}">${t.service === "freight" ? "freight only" : "commuter"}</span>` : ""}${t.page ? ` <span class="small muted">p. ${esc(t.page)}</span>` : ` <span class="small" style="color:var(--warn)" title="No page number entered, so it can't be placed in Guide order">⚠ no page</span>`} ${tStatusSelect(t, trs.length, `data-tstat="${esc(t.id)}"`)}
+      return `<tr data-rrg="${esc(gk)}" ${opened.has(gk) ? "" : "hidden"}><td><button class="linkish" data-go='${go("grid")}'><b>${tLabel(t)}</b></button>${stationsOnly(t) ? ` <span class="small muted" title="${esc(tServiceLabel(t))}">${t.service === "freight" ? "freight only" : t.service === "mixedStations" ? "mixed, no times" : "commuter"}</span>` : ""}${t.page ? ` <span class="small muted">p. ${esc(t.page)}</span>` : ` <span class="small" style="color:var(--warn)" title="No page number entered, so it can't be placed in Guide order">⚠ no page</span>`} ${tStatusSelect(t, trs.length, `data-tstat="${esc(t.id)}"`)}
           ${trs.length ? `<details><summary class="small muted">${trs.length} train${trs.length > 1 ? "s" : ""}</summary><div class="trs">${trs.map(tr => `<button class="chip st-${tStatus(tr)}" data-go='${esc(JSON.stringify({ source: d.src.id, table: t.id, train: tr.id, mode: "train" }))}' title="${esc(tr.trainName || "")} · ${esc(trStLabel(tr))}">${esc(tr.trainNo || "?")}</button>`).join("")}</div></details>` : `<div class="small muted">No trains yet</div>`}</td>
         <td class="n-tr">${trs.length}<span class="mlab"> train${trs.length === 1 ? "" : "s"}</span></td><td class="n-st">${nSt}<span class="mlab"> stops</span></td><td class="prog">${bar(sts)}<div class="small muted">${done} of ${trs.length} done</div></td><td class="small muted ago">${esc(ago(lastEd))}</td>
         <td class="act"><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="small-btn" data-go='${go("grid")}'>Grid</button><button class="small-btn" data-go='${go("train")}'>One train</button></div></td></tr>`;
