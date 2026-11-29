@@ -5868,6 +5868,7 @@ function tableColumns(T, trs) {
     const cores = new Map(); for (const x of col) { const r = findC(x.id); if (!cores.has(r)) cores.set(r, []); cores.get(r).push(x); }
     col.main = [...cores.values()].reduce((a, b) => b.length > a.length ? b : a);
     col.heading = col.map(x => x.tables?.[T]?.colName).find(Boolean) || "";
+    col.noHeading = col.some(x => x.tables?.[T]?.colNone);   // an unnamed train: no heading at all (Dylan, Nov 29)
     return col;
   });
 }
@@ -5892,9 +5893,8 @@ function renderTableView(el, t) {
   const noOf = tr => tr.placeholder && !tr.trainNo ? `Unnumbered ${trRR(tr)} train${tr.description ? ": " + tr.description : ""}` : `${trRR(tr) !== t.rr ? trRR(tr) + " " : ""}No. ${(tr.copyOf && tr.tables?.[t.id]?.printedAs) || tr.trainNo || "?"}`;
   const head = (col, only) => {
     // the heading: a typed one, else the name most of the column's main trains share (Silver Meteor over The Senator)
-    const tally = new Map(); for (const x of col.main || col) { const nmx = x.tables?.[t.id]?.shownName || x.trainName; if (nmx) tally.set(nmx, (tally.get(nmx) || 0) + 1); }
-    const top = [...tally].sort((a, b) => b[1] - a[1])[0];
-    const names = col.heading ? [col.heading] : top ? [top[0]] : [], fqs = new Set(col.map(x => x.frequency || "Daily"));
+    const auto = colAutoName(col, t.id);
+    const names = col.noHeading ? [] : col.heading ? [col.heading] : auto ? [auto] : [], fqs = new Set(col.map(x => x.frequency || "Daily"));
     // one frequency for the whole column when they all match; otherwise name the train it belongs to
     const fq = fqs.size === 1 ? [...fqs].filter(f => f !== "Daily") : col.filter(x => (x.frequency || "Daily") !== "Daily").map(x => `${noOf(x)}: ${x.frequency}`);
     const key = (col.main || col)[0].id;
@@ -5936,17 +5936,26 @@ function renderTableView(el, t) {
   el.querySelectorAll("[data-colname]").forEach(b => b.onclick = () => colHeadingDialog(t.id, b.dataset.colname));
 }
 // type a heading for one table-view column (kept on the column's main train for this table)
+// the name a column gets when none is typed: the most common name among its main trains, counting only this table's
+// railroad's trains when it has any there (Southern Table 1: The Piedmont, not the Penn Central connection's name)
+function colAutoName(col, T) {
+  const rr = tableById(T)?.rr, pool0 = col.main || col;
+  const own = pool0.filter(x => trRR(x) === rr), own2 = col.filter(x => trRR(x) === rr);
+  const pool = own.length ? own : own2.length ? own2 : pool0;
+  const tally = new Map(); for (const x of pool) { const nmx = x.tables?.[T]?.shownName || x.trainName; if (nmx) tally.set(nmx, (tally.get(nmx) || 0) + 1); }
+  return ([...tally].sort((a, b) => b[1] - a[1])[0] || [""])[0];
+}
 function colHeadingDialog(T, id) {
   const col = tableColumns(T, trainsInTable()).find(c => c.some(x => x.id === id)) || []; if (!col.length) return;
-  const tally = new Map(); for (const x of col.main || col) { const nmx = x.tables?.[T]?.shownName || x.trainName; if (nmx) tally.set(nmx, (tally.get(nmx) || 0) + 1); }
-  const cur = col.heading || "", auto = ([...tally].sort((a, b) => b[1] - a[1])[0] || [""])[0];
+  const cur = col.heading || "", auto = colAutoName(col, T);
   dialog(`<h2>Column heading</h2>
     <p class="small muted">For the column with ${col.map(x => esc(trLabel(x))).join(", ")} on ${esc(tableName(tableById(T)))}.</p>
     <label class="f"><span>Heading</span><input id="dColHead" value="${esc(cur)}" placeholder="${esc(auto || "e.g. Silver Meteor")}" autocomplete="off"></label>
-    <p class="small muted" style="margin:2px 0 0">Leave blank to use the main train's name${auto ? ` (${esc(auto)})` : ""}.</p>`, "Save", () => {
-    const v = $("dColHead").value.trim();
-    for (const x of col) if (x.tables?.[T]?.colName) delete edit(x.id).tables[T].colName;
-    if (v) edit(id).tables[T].colName = v;
+    <p class="small muted" style="margin:2px 0 0">Leave blank to use the main train's name${auto ? ` (${esc(auto)})` : ""}.</p>
+    <label class="row small" style="gap:6px;margin-top:6px"><input type="checkbox" id="dColNone" ${col.noHeading ? "checked" : ""}> No heading: an unnamed train</label>`, "Save", () => {
+    const v = $("dColHead").value.trim(), none = $("dColNone").checked;
+    for (const x of col) if (x.tables?.[T]?.colName || x.tables?.[T]?.colNone) { const w = edit(x.id); delete w.tables[T].colName; delete w.tables[T].colNone; }
+    if (none) edit(id).tables[T].colNone = true; else if (v) edit(id).tables[T].colName = v;
     renderEntry();
   });
 }
