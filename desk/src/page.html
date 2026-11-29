@@ -4263,11 +4263,12 @@ const rrViewSwitch = () => { const v = LS.get("rrView", "list"); return `<div cl
 const wireRRView = el => el.querySelectorAll("[data-rrview]").forEach(b => b.onclick = () => { LS.set("rrView", b.dataset.rrview); renderRailroads(); });
 // a code for the tables from the name: initials, leaving out Railroad/Railway/Company and small words (Aberdeen and Rockfish Railroad -> AR)
 function rrCodeFor(name) {
-  // "and" / "&" in the name becomes "&" in the code (Dylan, Nov 29: Lake Erie, Franklin and Clarion → LEF&C); AAR marks leave it out
+  // "and" / "&" in the name becomes "&" in the code when that keeps it to 4 characters (Dylan, Nov 29: DT&I, W&N; but LEFC); AAR marks leave it out
   const skip = /^(of|the|railroad|railway|rail|road|company|co\.?|inc\.?|corporation|corp\.?|ltd\.?|r\.?r\.?|ry\.?)$/i;
   const toks = String(name || "").replace(/\bR\.\s?R\.?(?=\s|$)/gi, " ").replace(/[,.]/g, " ").replace(/&/g, " & ").split(/\s+/).filter(w => w && !skip.test(w)).map(w => /^(and|&)$/i.test(w) ? "&" : w);
   const words = toks.filter(w => w !== "&");
   let base = toks.map(w => w === "&" ? "&" : w[0].toUpperCase()).join("").replace(/&+/g, "&").replace(/^&|&$/g, "");
+  if (base.length > 4) base = base.replace(/&/g, "");   // longer than 4 characters: no "&" (Dylan, Nov 29: LEFC, but DT&I)
   if (words.length < 2) base = (words[0] || "RR").slice(0, 3).toUpperCase();
   let ab = base, n = 2; while (S.railroads.some(x => x.abbrev.toLowerCase() === ab.toLowerCase())) ab = base + n++;
   return ab;
