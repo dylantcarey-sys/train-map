@@ -349,6 +349,14 @@ input.hasmoon::placeholder, textarea.hasmoon::placeholder { color: var(--muted);
 .rrlist li button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--rule); background: none; padding: 7px 8px; font: inherit; color: var(--ink); cursor: pointer; }
 .rrlist li button[aria-current="true"] { background: var(--accent-soft); }
 @media (max-width: 760px) { .rrwrap { grid-template-columns: 1fr; } }
+/* Records (Dylan, Nov 22): the railroad list sits above the record, one tight row per railroad with its details to the right of the name, so both get the full width */
+.rrwrap.rrstack { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.rrstack .rrlist { padding: 4px 6px; }
+.rrstack .rrlist ul { max-height: 30vh; }
+.rrstack .rrlist li button { flex-direction: row; align-items: baseline; gap: 10px; padding: 2px 6px; line-height: 1.3; white-space: nowrap; overflow: hidden; }
+.rrstack .rrlist li button b { font-size: .92em; flex: none; }
+.rrstack .rrlist li button span.small { font-size: .8em; overflow: hidden; text-overflow: ellipsis; }
+.rrstack .rrlist li button span.small:last-child { flex: 1 1 auto; min-width: 0; }
 .mtlist li button { gap: 1px; }
 .mtlist li.mtgrp { padding: 10px 8px 3px; border-bottom: 1px solid var(--rule-strong); font-size: 13px; }
 .probs li.known { border-left-color: var(--rule-strong); background: var(--sheet); }
@@ -482,6 +490,11 @@ table.tv tr.tv-lab td { padding: 6px 8px 3px; font-weight: 700; font-size: 12px;
 .rrtabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); margin: 4px 0 12px; }
 .rrtabs button { border: 1px solid var(--rule); border-bottom: 0; background: none; padding: 5px 12px; border-radius: 6px 6px 0 0; cursor: pointer; font: inherit; }
 .rrtabs button[aria-selected="true"] { background: var(--accent-soft); font-weight: 600; }
+.rrmaps { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0; }
+.rrmaps figure { margin: 0; display: flex; flex-direction: column; gap: 4px; max-width: 320px; }
+.rrmaps img { display: block; max-width: 100%; max-height: 220px; border: 1px solid var(--rule); border-radius: 4px; background: #fff; }
+.rrmaps figcaption { display: flex; gap: 4px; align-items: center; }
+.rrown td select { min-width: 14em; }
 dl.rrview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 8px 0 0; }
 dl.rrview dt { font: 600 12px var(--font-display); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 8px; }
 dl.rrview dd { margin: 0; white-space: pre-line; }
@@ -634,7 +647,14 @@ const uid = () => Math.random().toString(36).slice(2, 10);
   quiet(document);
   new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches?.("input")) quiet(n.parentNode || n); else quiet(n); } }).observe(document.documentElement, { childList: true, subtree: true });
 })();
-window.__deskHook = () => ({ finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+// moving into a box by keyboard (Tab, Enter, arrows) selects what's in it, so typing replaces it (Dylan, Nov 22); a click still puts the caret where you click
+{ let lastPointer = 0;
+  document.addEventListener("pointerdown", () => { lastPointer = Date.now(); }, true);
+  document.addEventListener("focusin", e => { const el = e.target;
+    if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
+    if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
+    const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
+window.__deskHook = () => ({ tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -820,7 +840,13 @@ function placeholderDialog(id, dir, i) {
 }
 // through-service links: lists of {rr, trainNo, stationId}; older single-link fields are read too
 const links = (tr, dir) => tr[dir === "from" ? "throughFrom" : "throughTo"] || (tr[dir === "from" ? "continuesFrom" : "continuesAs"]?.rr || tr[dir === "from" ? "continuesFrom" : "continuesAs"]?.trainNo ? [tr[dir === "from" ? "continuesFrom" : "continuesAs"]] : []);
-const LS = { get(k, d) { try { const v = localStorage.getItem("ttdesk:" + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem("ttdesk:" + k, JSON.stringify(v)); } catch {} } };
+// where you were (guide, table, train, railroad) is also kept in the database (prefs/desk), because the phone app doesn't always keep
+// this device's storage between visits (Dylan, Nov 27: the phone kept opening the April 1971 guide); it's used when this device has nothing
+const LS_SHARED = ["source", "table", "train", "mode", "rrSel", "rrTab"], lsShared = {};
+let lsSharedTimer = null;
+const LS = { get(k, d) { try { const v = localStorage.getItem("ttdesk:" + k); if (v != null) return JSON.parse(v); } catch {} return k in lsShared ? lsShared[k] : d; },
+  set(k, v) { try { localStorage.setItem("ttdesk:" + k, JSON.stringify(v)); } catch {}
+    if (LS_SHARED.includes(k) && lsShared[k] !== v) { lsShared[k] = v; clearTimeout(lsSharedTimer); lsSharedTimer = setTimeout(() => S.db?.doc("prefs/desk").set({ ...lsShared, at: new Date().toISOString() }).catch(() => {}), 1500); } } };
 
 const S = {
   wholeRun: true,   // the Trains page opens a train on its whole run; a table tab switches to that table's stops
@@ -1050,7 +1076,7 @@ const withCopy = t => { if (!t.copyOf) return t; const o = trainDoc(t.copyOf); r
 
 function subscribeSource() {
   if (S.sourceId) loadRRPages(S.sourceId).then(() => { if (S.page === "trains") renderTrainsPage(); else if (S.page === "desk") renderTrainList(); });
-  S.unsubTables?.(); S.unsubTrains?.();
+  S.unsubTables?.(); S.unsubTrains?.(); S.unsubRR?.(); S.unsubRR = null;
   S.tables = []; S.trains = new Map(); S.work = new Map(); S.dirty.clear(); S.loaded = { tables: false, trains: false };
   if (!S.db || !S.sourceId) { render(); return; }
   const trainsPageAgain = () => { if (S.page === "trains" && !$("trPage").contains(document.activeElement)) { clearTimeout(S.mtTimer); S.mtTimer = setTimeout(renderTrainsPage, 200); } };
@@ -1071,8 +1097,23 @@ function subscribeSource() {
       if (!S.dirty.has(id) && !S.saving.has(id)) S.work.delete(id);
     }
     S.loaded.trains = true;
-    renderTrainList(); if (!document.activeElement || !$("entry").contains(document.activeElement)) renderEntry();
-    trainsPageAgain();
+    // many saves in a row (Mark trains done, Finish this guide) each come back as a snapshot: redraw once they settle, not once per train
+    clearTimeout(S.snapTimer);
+    S.snapTimer = setTimeout(() => { renderTrainList(); if (!document.activeElement || !$("entry").contains(document.activeElement)) renderEntry(); trainsPageAgain(); }, S.saving.size ? 250 : 60);
+  }, e => dbError(e));
+  // railroads' sections for this guide stay live (Dylan, Nov 27: a map added on the phone was lost when the computer, still holding the
+  // section as first read, saved over it). A section with a save on its way keeps its local copy until that save lands.
+  const rrSrc = S.sourceId;
+  S.unsubRR = S.db.collection(`sources/${rrSrc}/rrpages`).onSnapshot(snap => {
+    let changed = false;
+    for (const ch of snap.docChanges()) {
+      const key = `${rrSrc}|${ch.doc.id}`, data = ch.type === "removed" ? {} : ch.doc.data();
+      rrServer.set(key, data); if (rrPending.has(key)) continue;
+      rrGuide.set(key, data);
+      changed = true;
+    }
+    rrPagesRead.add(rrSrc);
+    if (changed && S.page === "railroads" && !$("rrPage")?.contains(document.activeElement) && !document.querySelector("#overlay:not([hidden]) .dialog")) renderRailroads();
   }, e => dbError(e));
 }
 function dbError(e) { console.warn(e); if (e?.code === "revoked") notice("This page can no longer read or save data. Reload the page."); }
@@ -1168,6 +1209,7 @@ async function flush(id) {
   S.dirty.delete(id); S.saving.add(id); showSave();
   // a train with any timed stop counts as started: "Not started" becomes "In progress" on its own
   if (!w.progress && !_isDeleted(w) && !futureRR(w) && (w.stops || []).some(s => s.stationId && (s.arr || s.dep))) w.progress = "working";
+  tagMixedOnJoin(w, S.trains.get(id));
   const { id: _, _deleted, ...full } = w;
   const body = compactTrain(full);
   body.updatedAt = new Date().toISOString();
@@ -1175,6 +1217,13 @@ async function flush(id) {
   catch (e) { S.dirty.add(id); saveErr = e?.code === "quota_exceeded" ? "Storage is full: " + e.message : e?.code === "invalid_argument" ? "Couldn't save: this account can't write here." : "Couldn't save. Retrying…"; if (e?.code === "unavailable") setTimeout(() => flush(id), 1500 + Math.random() * 1000); }
   S.saving.delete(id); showSave();
   if (S.dirty.has(id) && !saveErr) flush(id);
+}
+// save many trains: a few at a time (still one write per train), so a whole table or guide doesn't wait on each save in turn
+async function flushMany(ids, onEach, at = 6) {
+  const queue = [...ids];
+  await Promise.all(Array.from({ length: Math.min(at, queue.length) }, async () => {
+    while (queue.length) { const id = queue.shift(); clearTimeout(timers.get(id)); await flush(id); onEach?.(); }
+  }));
 }
 addEventListener("beforeunload", e => { if (S.dirty.size || S.saving.size) { e.preventDefault(); e.returnValue = ""; } });
 
@@ -1224,10 +1273,14 @@ function renderContext() {
   const byRR = new Map(); for (const x of S.tables.slice().sort(guideOrder)) { const k = x.rr || ""; if (!byRR.has(k)) byRR.set(k, []); byRR.get(k).push(x); }
   $("selTable").innerHTML = S.tables.length ? [...byRR].map(([k, ts]) => `<optgroup label="${esc(rrLabel(S.railroads.find(r => r.abbrev === k) || { abbrev: k || "No railroad" }))}">${ts.map(t => `<option value="${esc(t.id)}" ${t.id === S.tableId ? "selected" : ""}>${esc(tableName(t))}</option>`).join("")}</optgroup>`).join("") : `<option value="">${S.sourceId ? "No tables yet: start one" : "Pick a source first"}</option>`;
   const t = curTable();
-  $("tableSummary").innerHTML = t ? [S.railroads.some(r => r.abbrev === t.rr) && `<button class="linkish" id="tsRR" title="This railroad's section in the guide: offices, lines and all its tables">${esc(rrLabel(S.railroads.find(r => r.abbrev === t.rr)))} in this guide</button>`, t.title && esc(t.title), t.tableDateText && `Table dated ${esc(t.tableDateText)}`, t.page && `page ${esc(t.page)}`, `times ${esc(t.tz || "?")}, ${esc(t.basis || "Not stated")}`, t.condensed && "condensed table", t.marksTodo && `<button class="linkish" id="tsMarks" style="color:var(--warn,#b45309)" title="Added with several tables at once: enter this table's explanation of signs">Reference marks not entered yet</button>`].filter(Boolean).join(" · ") : "";
+  $("tableSummary").innerHTML = t ? [S.railroads.some(r => r.abbrev === t.rr) && `<button class="linkish" id="tsRR" title="This railroad's section in the guide: offices, lines and all its tables">${esc(rrLabel(S.railroads.find(r => r.abbrev === t.rr)))} in this guide</button>`, t.title && esc(t.title), t.tableDateText && `Table dated ${esc(t.tableDateText)}`, t.page && `page ${esc(t.page)}`, `times ${esc(t.tz || "?")}, ${esc(t.basis || "Not stated")}`, t.condensed && "condensed table", stationsOnly(t) && `<b>${esc(tServiceLabel(t))}</b>`, t.marksTodo && `<button class="linkish" id="tsMarks" style="color:var(--warn,#b45309)" title="Added with several tables at once: enter this table's explanation of signs">Reference marks not entered yet</button>`].filter(Boolean).join(" · ") : "";
   if ($("tsMarks")) $("tsMarks").onclick = () => tableDialog(curTable());
   if ($("tsRR")) $("tsRR").onclick = () => { const r = S.railroads.find(x => x.abbrev === t.rr); if (!r) return; rrSel = r.id; LS.set("rrSel", r.id); LS.set("rrTab", "g:" + S.sourceId); showPage("railroads"); };
-  $("tStatusBox").innerHTML = t ? tStatusSelect(t, trainsInTable().length, 'id="selTStatus"') : "";
+  $("tStatusBox").innerHTML = t ? tStatusSelect(t, trainsInTable().length, 'id="selTStatus"') + (S.db && trainsInTable().length ? ` <button class="small-btn" id="btnTblDone" title="Mark every train on this table Done at once (a table copied as printed from another guide, say)">✓ Mark trains done…</button>` : "") : "";
+  if ($("btnTblDone")) $("btnTblDone").onclick = () => markTableTrainsDone(t);
+  // a follow-up left on the table (Dylan, Nov 22: April PC tables missing their connecting trains): shown until cleared
+  if (t?.followUp) { $("tableSummary").insertAdjacentHTML("beforeend", ` <span class="pill" style="background:#fdf0d5;color:#5a4300" title="${esc(t.followUp)}">⚑ Follow-up: ${esc(t.followUp.length > 90 ? t.followUp.slice(0, 90) + "…" : t.followUp)}</span>${S.db ? ` <button class="linkish small" id="tsFollowDone">Done</button>` : ""}`);
+    if ($("tsFollowDone")) $("tsFollowDone").onclick = async () => { const cur = curTable(); if (!cur) return; remember(`${tablesPath()}/${cur.id}`, cur); const tb = structuredClone(cur); delete tb.followUp; const i = S.tables.findIndex(x => x.id === cur.id); if (i >= 0) S.tables[i] = tb; await saveTable(tb); notice("Follow-up cleared."); renderContext(); }; }
   if ($("selTStatus")) { $("selTStatus").disabled = !S.db; $("selTStatus").onchange = e => { setTableStatus(t.id, e.target.value); renderContext(); }; }
   const nx = t && nextTableAfter(S.tables, t.id), pv = t && prevTableBefore(S.tables, t.id);
   $("btnNextTable").disabled = nx ? false : (!S.sourceId || !S.db); $("btnNextTable").textContent = nx ? "Next table ›" : "＋ New table"; $("btnNextTable").title = !t ? "Start the first table in this source" : nx ? `Open ${tableName(nx)}${nx.page ? ", page " + nx.page : ""}` : "No later table entered yet: start the next one (any railroad)";
@@ -1248,8 +1301,43 @@ const tnum = t => t && String(t.tableNo || "").trim() ? `Table ${t.tableNo}` : (
 const tableName = t => `${t.rr || "?"} · ${tlab(t)}`;
 // overall status of a whole table (separate from each train's own status)
 const TSTATUS = [["todo", "Not started"], ["working", "In progress"], ["done", "Completed"]];
-const tStatusOf = (t, nTrains) => t.status || (nTrains ? "working" : "todo");
+// a table's kind of service (Dylan, Nov 24): passenger trains (the default), suburban/commuter or freight only. The last two list stations only
+// (rows from the station layer), with no trains entered, so a table with no trains isn't waiting on anything.
+const T_SERVICE = [["", "Passenger trains"], ["mixed", "Mixed trains (passengers on freight trains): its trains get the Mixed service tag"], ["mixedStations", "Mixed trains, no times printed (\"consult agent\"): stations only"], ["commuter", "Suburban / commuter: stations only, no train detail"], ["freight", "Freight only: stations only"]];
+const stationsOnly = t => t?.service === "commuter" || t?.service === "freight" || t?.service === "mixedStations";
+const T_SERVICE_SHORT = { "": "Passenger", mixed: "Mixed", mixedStations: "Mixed, no times", commuter: "Commuter", freight: "Freight" };
+// a train put on a Mixed table (Dylan, Nov 29) takes the Mixed service tag (once, when it joins: the tag can still be taken off by hand)
+const mixedTables = () => new Set(S.tables.filter(t => t.service === "mixed").map(t => t.id));
+function tagMixedOnJoin(w, prev) {
+  if (w.copyOf || _isDeleted(w) || (w.tags || []).includes("mixed")) return;
+  const mt = mixedTables(); if (!mt.size) return;
+  if (Object.keys(w.tables || {}).some(k => mt.has(k) && !prev?.tables?.[k])) w.tags = [...(w.tags || []), "mixed"];
+}
+const tServiceLabel = t => t?.service === "commuter" ? "suburban/commuter service (stations only)" : t?.service === "mixedStations" ? "mixed trains with no times printed (stations only)" : t?.service === "freight" ? "freight only (stations only)" : "";
+const tStatusOf = (t, nTrains) => t.status || (nTrains || (stationsOnly(t) && (t.rows || []).length) ? "working" : "todo");
 const tStatusSelect = (t, nTrains, attrs) => `<select ${attrs} class="tstat ts-${tStatusOf(t, nTrains)}" aria-label="Status of this table">${TSTATUS.map(([k, l]) => `<option value="${k}" ${k === tStatusOf(t, nTrains) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+// mark every train on a table Done at once (Dylan, Nov 22: LIRR Tables 2–3 copied as printed from April). This table's entry is marked complete
+// for each train; the train itself becomes Done when all its tables in this guide are complete (a train still open on another table says so).
+function markTableTrainsDone(t) {
+  const ids = [...new Set(trainsInTable().map(x => x.id))].map(id => trainDoc(id)).filter(x => x && !x.copyOf);
+  const open = ids.filter(x => tStatus(x) !== "complete" || x.tables?.[t.id]?.status !== "complete");
+  const other = x => Object.keys(x.tables || {}).filter(k => k !== t.id && tableById(k) && x.tables[k].status !== "complete");
+  const held = open.filter(x => other(x).length);
+  dialog(`<h2>Mark the trains on ${esc(tableName(t))} done</h2>
+    <p>${open.length ? `<b>${open.length}</b> of ${ids.length} train${ids.length === 1 ? "" : "s"} on this table will be marked Done here.` : `All ${ids.length} trains on this table are already Done.`}${held.length ? ` ${held.length} of them ${held.length === 1 ? "is" : "are"} also on other tables not marked done yet (${esc(held.slice(0, 4).map(trLabel).join(", "))}${held.length > 4 ? "…" : ""}): ${held.length === 1 ? "it stays" : "they stay"} open until those are done too.` : ""}</p>
+    <label class="row small" style="gap:6px"><input type="checkbox" id="tdTable" ${t.status === "done" ? "" : "checked"}> Mark ${esc(tableName(t))} completed too</label>`, "Mark done", async () => {
+    const alsoTable = $("tdTable")?.checked; let n = 0;
+    for (const x of open) {
+      const w = edit(x.id); clearTimeout(timers.get(x.id));
+      if (w.tables?.[t.id]) w.tables[t.id].status = "complete";
+      if (!Object.keys(w.tables || {}).some(k => tableById(k) && w.tables[k].status !== "complete")) w.progress = "done";
+    }
+    // save several at once (one write per train, as always), not one after another
+    await flushMany(open.map(x => x.id), () => { n++; if ($("dOk")) $("dOk").textContent = `Saving… ${n} of ${open.length}`; });
+    if (alsoTable && t.status !== "done") setTableStatus(t.id, "done");
+    notice(`${n} train${n === 1 ? "" : "s"} marked Done on ${esc(tableName(t))}.`); render();
+  });
+}
 function setTableStatus(id, v) {
   const cur = S.tables.find(x => x.id === id); if (!cur) return;
   remember(`${tablesPath()}/${id}`, cur);
@@ -1277,6 +1365,7 @@ function renderTrainList() {
   $("trainCount").textContent = t ? String(trainsInTable().length) : "";
   if (!t) { list.innerHTML = `<li class="empty">${S.sourceId ? "Start a table for the railroad you're transcribing, then add its trains." : "Pick a source to begin."}</li>`; return; }
   const trs = trainsInTable();
+  if (!trs.length && stationsOnly(t)) { list.innerHTML = `<li class="empty">This table is ${esc(tServiceLabel(t))}: it takes no trains. Add or edit its stations in the <b>Timetable grid</b>; Edit table changes the service.</li>`; return; }
   if (!trs.length) { list.innerHTML = `<li class="empty">No trains in this table yet. Use <b>New train</b>, or switch to <b>Timetable grid</b> and add train columns.</li>`; return; }
   list.innerHTML = trs.map(tr => `<li><button data-id="${esc(tr.id)}" aria-current="${tr.id === S.trainId}"><span class="no">${esc(trLabel(tr))}</span><span class="nm">${esc(nameAfter(tr) || "")} ${tagChips(tr)} <span class="muted small">${tStops(tr).filter(s => !s.pass && s.stationId).length} stops</span></span><span class="chip st-${tStatus(tr)}">${stShort(tr)}</span></button></li>`).join("");
 }
@@ -2831,8 +2920,11 @@ function tableDialog(existing) {
         ${symbolBar()}
       </fieldset>
       ${existing ? "" : `<fieldset id="dRosterBox" style="grid-column:1/-1" hidden><legend>Trains of this railroad not yet on a table</legend><p class="small muted" style="margin:0 0 4px">Trains of this railroad that aren't on a table yet. Tick the ones this table prints; they become its columns.</p><div id="dRosterList" style="max-height:180px;overflow:auto"></div></fieldset>`}
+      <label class="f" style="grid-column:1/-1"><span>Service</span><select id="dService">${T_SERVICE.map(([k, l]) => `<option value="${k}" ${(t.service || "") === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      <p class="small muted" style="grid-column:1/-1;margin:-4px 0 0">Suburban/commuter, freight-only and mixed-with-no-times tables list their stations (add them in the Timetable grid, matched to the station layer) and take no trains, so an empty train list isn't flagged.</p>
       <label class="row small" style="grid-column:1/-1;gap:6px;align-items:flex-start"><input type="checkbox" id="dCondensed" ${t.condensed ? "checked" : ""}> <span><b>Condensed table</b> <span class="muted">(a summary box, like the Condensed Schedule of Florida Train). Not every leg shows an arrival or departure time or a train number, so missing times aren't flagged on this table.</span></span></label>
       <label class="f" style="grid-column:1/-1"><span>Table notes</span><textarea id="dTNotes" rows="2" placeholder="Other footnotes for this table">${esc(t.notes || "")}</textarea></label>
+      <label class="f" style="grid-column:1/-1"><span>Follow-up</span><textarea id="dTFollow" rows="2" placeholder="Something still to do on this table, e.g. connecting trains printed on it aren't entered yet (shows on the table and in Home's Needs a look until cleared)">${esc(t.followUp || "")}</textarea></label>
     </div>
     <p class="small muted">The time zone fills in for stations that don't have one in the station list. Each station's own zone is used where it has one.</p>`, existing ? "Save" : "Start table", async () => {
     let rr = $("dRR").value;
@@ -2851,7 +2943,9 @@ function tableDialog(existing) {
     readMarks();
     const cleanMarks = marks.map(m => ({ mark: m.mark.trim(), meaning: m.meaning.trim() })).filter(m => m.mark);
     LS.set("lastMarks", cleanMarks);
-    const body = { ...(existing || { rows: [] }), hosted: $("dHosted").checked, condensed: $("dCondensed").checked, marks: cleanMarks, rr, tableNo: no, page: $("dPage").value.trim(), title: $("dTitle").value.trim(), tableDateText: dt, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: $("dTz").value, basis: $("dBasis").value, notes: $("dTNotes").value };
+    const body = { ...(existing || { rows: [] }), hosted: $("dHosted").checked, condensed: $("dCondensed").checked, marks: cleanMarks, rr, tableNo: no, page: $("dPage").value.trim(), title: $("dTitle").value.trim(), tableDateText: dt, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: $("dTz").value, basis: $("dBasis").value, notes: $("dTNotes").value, followUp: $("dTFollow").value.trim() };
+    if (!body.followUp) delete body.followUp;
+    if ($("dService").value) body.service = $("dService").value; else delete body.service;
     const id = existing?.id || `${rr.replace(/[^A-Za-z0-9]/g, "")}-${no.replace(/[^A-Za-z0-9]/g, "") || "x"}-${uid().slice(0, 4)}`;
     delete body.id; delete body.part; delete body.marksTodo; LS.set("rr", rr);
     if (!existing) { body.createdAt = new Date().toISOString(); LS.set("lastTz", body.tz); }
@@ -2859,6 +2953,8 @@ function tableDialog(existing) {
     try { await S.db.doc(`${tablesPath()}/${id}`).set(body); } catch { return "Couldn't save the table."; }
     const picked = [...document.querySelectorAll("#dRosterList [data-rpick]:checked")].map(c => c.dataset.rpick);
     if (!existing && picked.length) { let ord = Date.now(); for (const tid of picked) { const w = edit(tid); w.tables = { ...(w.tables || {}), [id]: { order: ord++, status: "created" } }; } }
+    // made Mixed: its trains take the Mixed service tag
+    if (body.service === "mixed" && existing?.service !== "mixed") for (const x of allTrainDocs()) if (x.tables?.[id] && !x.copyOf && !(x.tags || []).includes("mixed")) { const w = edit(x.id); w.tags = [...(w.tags || []), "mixed"]; }
     S.tableId = id; LS.set("table", id); render();
   });
   const pagePrefill = () => { if (existing || $("dPage").value.trim()) return; const r = S.railroads.find(x => x.abbrev === $("dRR").value); const pr = r && rrPageRange(S.sourceId, r); if (pr) $("dPage").value = String(pr[0]); };
@@ -2908,6 +3004,181 @@ function tableDialog(existing) {
 // a table's reference marks: saved list, else marks written in its notes ("f - Stops only on signal …"), else the defaults
 // several tables of one railroad at once, to plan its section: number, page, name, date, time zone (and condensed).
 // Marks and trains wait until you open each table (its summary line says the marks aren't entered yet).
+// Tables and lines (Dylan, Nov 22): one sheet for a railroad's section in this guide. One row per line, with its table (page first, table number,
+// table name) and the line's name, from, to and miles. Freight only: the rows are lines only (tableNo, page, tableTitle on each line), no timetables
+// and no dates; empty timetables already entered for those tables can be removed. Otherwise a table not entered yet is created as a timetable
+// (date and zone from its first row). Lines keep their stations and anything else they had.
+// best guess at a line's name and ends from its table's name (Dylan, Nov 22): "Main Line - Searsport to St. Leonard, ME" → Main Line, Searsport–St. Leonard;
+// "Branch Line - Patten Branch, Patten Junction to Patten, ME" → Patten Branch; "Chicago and Los Angeles" → Chicago–Los Angeles; "Conneaut Branch" → name only
+function guessLine(title) {
+  const t0 = String(title || "").trim().replace(/\s+/g, " "); if (!t0) return { name: "", from: "", to: "" };
+  const ST = /,\s*(?:[A-Z]{2}|[A-Z][a-z]{1,4}\.|[A-Z]\.\s?[A-Z]\.)$/;
+  const clean = x => String(x || "").trim().replace(ST, "").replace(/^(?:between|from)\s+/i, "").replace(/[,;:\s]+$/, "").trim();
+  let t = t0.replace(ST, ""), name = "";
+  // a generic heading first ("Main Line - …", "Branch Line - …"): Main Line is the name unless a named branch follows
+  const gm = t.match(/^(Main Line|Branch Lines?|Branch)\s*(?:[-–—:.,]\s*)(.+)$/i);
+  if (gm) { t = gm[2].trim(); if (/^main/i.test(gm[1])) name = "Main Line"; }
+  // a named line or branch, then its ends: "Patten Branch, Patten Junction to Patten", "Hazleton Branch. M. & H. Jct.-Penn Haven", "Easton & Northern R.R. Branch Easton-Belfast"
+  const nm = t.match(/^(.*?\b(?:Branch|Line|Extension|Division|Subdivision|Secondary|Cut-?\s?[Oo]ff|Spur|Belt))\.?(?:\s*[,:]\s*|\s+[-–—]\s+|\.\s+|\s+)(.+)$/);
+  if (nm && !/^(?:to|and)\b/i.test(nm[2])) { name = nm[1].trim(); t = nm[2].trim(); }
+  else if (/\b(?:Branch|Line|Extension|Division|Subdivision|Secondary|Cut-?\s?[Oo]ff|Spur|Belt)$/.test(t)) return { name: name && name !== "Main Line" ? name : clean(t), from: "", to: "" };
+  // the ends: " to ", a spaced dash, an unspaced hyphen between places, or " and "; with three or more points the first and last
+  let parts = null;
+  if (/\s+to\s+/i.test(t)) parts = t.split(/\s+to\s+/i);
+  else if (/\s[-–—]\s/.test(t)) parts = t.split(/\s[-–—]\s/);
+  else if (/[A-Za-z.)]-[A-Z]/.test(t)) parts = t.split(/(?<=[A-Za-z.)])-(?=[A-Z])/);
+  else if (/\s+and\s+/i.test(t)) parts = t.split(/\s+and\s+/i);
+  let from = "", to = "";
+  if (parts && parts.length >= 2) { from = clean(parts[0]).split(/,\s*/)[0]; to = clean(parts[parts.length - 1]); }
+  return { name: name || clean(gm ? t : t0.replace(ST, "")), from, to };
+}
+// arrow keys and Enter move between the boxes of a sheet: ↑/↓ and Enter to the same box a row up or down, ← at the start or → at the end of a box to the one beside it
+function sheetKeys(root, sel, { enter = true } = {}) {
+  root.querySelectorAll(sel).forEach(inp => inp.addEventListener("keydown", e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const tr = inp.closest("tr"); if (!tr) return;
+    const rowsOf = () => [...tr.parentElement.querySelectorAll(":scope > tr")].filter(x => x.querySelector(sel));
+    const cells = x => [...x.querySelectorAll(sel)];
+    let target = null;
+    if ((e.key === "Enter" && enter) || e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const rs = rowsOf(), i = rs.indexOf(tr), c = cells(tr).indexOf(inp), next = rs[i + (e.key === "ArrowUp" ? -1 : 1)];
+      if (next) target = cells(next)[Math.min(c, cells(next).length - 1)];
+    } else if (e.key === "ArrowLeft" && inp.selectionStart === 0 && inp.selectionEnd === 0) target = cells(tr)[cells(tr).indexOf(inp) - 1];
+    else if (e.key === "ArrowRight" && inp.selectionStart === inp.value.length && inp.selectionEnd === inp.value.length) target = cells(tr)[cells(tr).indexOf(inp) + 1];
+    else return;
+    if (!target) { if (e.key === "Enter") e.preventDefault(); return; }
+    e.preventDefault(); e.stopPropagation(); target.focus(); target.select?.();
+  }));
+}
+// every timetable of this railroad in the open guide, with its page and date to fill in at once (copied tables keep the
+// first page of the railroad's section and, when started from another guide, no date)
+function tablePagesDialog(r) {
+  const src = curSource(); if (!src || !S.db) return;
+  const mine = S.tables.filter(t => t.rr === r.abbrev).sort(guideOrder);
+  if (!mine.length) { notice(`${rrLabel(r)} has no timetables in ${src.name} yet.`); return; }
+  const rows = mine.map(t => ({ id: t.id, page: t.page || "", date: t.tableDateText || "" }));
+  dialog(`<h2>${esc(rrLabel(r))}: pages and dates in ${esc(src.name)}</h2>
+    <p class="small muted" style="margin:0 0 6px">Type each table's page and date as printed in this guide. Enter or ↓ moves down a column, Tab moves across; a box you move into is selected, so typing replaces it. A page typed with a dash (66-67) is kept as typed.</p>
+    <div style="max-height:60vh;overflow:auto"><table class="sheet small" id="tpTable"><thead><tr><th>Table</th><th>Name</th><th>Trains</th><th>Page</th><th>Table date</th></tr></thead><tbody id="tpRows">${mine.map((t, i) => `<tr><td style="white-space:nowrap">${String(t.tableNo || "").trim() ? `Table ${esc(t.tableNo)}` : "(no number)"}</td><td>${esc(tTitle(t) || "")}</td><td class="muted" style="text-align:right">${trainsInTableOf(t.id).length}</td><td><input data-tp="${i}" data-tpk="page" value="${esc(rows[i].page)}" placeholder="page" autocomplete="off" style="width:70px"></td><td><input data-tp="${i}" data-tpk="date" value="${esc(rows[i].date)}" placeholder="e.g. October 25, 1970" autocomplete="off" style="width:170px"></td></tr>`).join("")}</tbody></table></div>`, "Save", async () => {
+    document.querySelectorAll("#tpRows [data-tp]").forEach(el => { rows[+el.dataset.tp][el.dataset.tpk] = el.value.trim(); });
+    for (const x of rows) if (x.date && !Core.parseMonthDate(x.date)) { const t = S.tables.find(q => q.id === x.id); return `${tlab(t)}: type the date like October 25, 1970 (or leave it blank).`; }
+    let n = 0;
+    for (const [i, x] of rows.entries()) {
+      const t = S.tables.find(q => q.id === x.id); if (!t) continue;
+      const pd = x.date ? Core.parseMonthDate(x.date) : null;
+      if ((t.page || "") === x.page && (t.tableDateText || "") === x.date) continue;
+      remember(`${tablesPath()}/${t.id}`, t);
+      const tb = structuredClone(t); tb.page = x.page;
+      if (x.date) Object.assign(tb, { tableDateText: x.date, tableDate: pd.iso, tableDatePrecision: pd.precision || "" });
+      else for (const k of ["tableDate", "tableDatePrecision", "tableDateText"]) delete tb[k];
+      const j = S.tables.findIndex(q => q.id === tb.id); if (j >= 0) S.tables[j] = tb;
+      await saveTable(tb); n++;
+    }
+    notice(n ? `Updated ${n} table${n === 1 ? "" : "s"}.` : "Nothing changed.");
+    setTimeout(() => { rrStats = null; if (S.page === "railroads") renderRailroads(); renderContext(); }, 300);
+  });
+  const root = $("tpTable"); if (root) { sheetKeys(root, "[data-tp]"); root.querySelector("[data-tp]")?.focus(); }
+}
+function tablesLinesDialog(r) {
+  const src = curSource(); if (!src || !S.db) return;
+  const key = `${src.id}|${r.id}`, g0 = rrGuide.get(key) || {};
+  const mine = S.tables.filter(t => t.rr === r.abbrev).sort(guideOrder);
+  const sameNo = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+  const tblFor = (no, title) => mine.find(t => sameNo(t.tableNo, no) && (!title || !t.title || sameNo(t.title, title))) || null;
+  const lastTz = mine[mine.length - 1]?.tz || LS.get("lastTz", "") || "ET";
+  const pr = rrPageRange(src.id, r);
+  let fr = !!g0.freightOnly || rrFreightOn(r, src.date || "", src.id);
+  let rows = (g0.lines || []).map((l, i) => { const t = tblFor(l.tableNo, l.tableTitle); return { page: l.page || t?.page || "", no: l.tableNo || "", title: l.tableTitle || t?.title || "", service: t?.service || "", line: l.name || "", from: l.from || "", to: l.to || "", miles: l.miles || "", date: "", tz: t?.tz || lastTz, _i: i }; });
+  for (const t of mine) if (!(g0.lines || []).some(l => tblFor(l.tableNo, l.tableTitle) === t)) rows.push({ page: t.page || "", no: t.tableNo || "", title: t.title || "", service: t.service || "", line: "", from: "", to: "", miles: "", date: "", tz: t.tz || lastTz });
+  // a new row carries the page, service and zone of the row above (Dylan, Nov 27)
+  const blank = prev => ({ page: prev?.page || (pr ? String(pr[0]) : ""), no: prev && /^\d+$/.test(prev.no) ? String(+prev.no + 1) : "", title: "", service: prev?.service || "", line: "", from: "", to: "", miles: "", date: "", tz: prev?.tz || lastTz });
+  if (!rows.length) rows.push(blank(null));
+  const used = () => rows.filter(x => ["page", "no", "title", "line", "from", "to", "miles"].some(k => String(x[k] || "").trim()));
+  const emptyTbls = () => mine.filter(t => !(t.rows || []).length && !trainsInTableOf(t.id).length && used().some(x => sameNo(x.no, t.tableNo)));
+  dialog(`<h2>${esc(rrLabel(r))}: tables and lines in ${esc(src.name)}</h2>
+    <label class="row" style="gap:6px;margin:0 0 6px"><input type="checkbox" id="tlFr" ${fr ? "checked" : ""}> <b>Freight only in this guide</b> <span class="small muted">: the tables are station lists, so they're kept as lines (no timetables, no dates)</span></label>
+    <p class="small muted" style="margin:0 0 6px">One row per line or branch. A table with several lines gets a row for each: ＋ on a row adds another line under the same table. Enter moves down a row; Tab moves across, and Tab out of a row's last box goes to the next row (adding one at the end). Service (passenger, commuter or freight) is the table's: a new row takes the one above. Miles can be a sum or subtraction (168.6-148.9). Stations can be added later from the railroad's page.</p>
+    <div style="max-height:56vh;overflow:auto"><table class="sheet small" id="tlTable"><thead><tr><th>Page</th><th>Table</th><th>Table name</th><th class="tl-tt">Service</th><th>Line or branch</th><th>From</th><th>To</th><th>Miles</th><th class="tl-tt">Table date</th><th class="tl-tt">Zone</th><th></th></tr></thead><tbody id="tlRows"></tbody></table></div>
+    <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center"><button type="button" class="small-btn" id="tlAddT">＋ Add a table</button><button type="button" class="small-btn" id="tlFill" title="Best guess from each table's name: “Main Line - Searsport to St. Leonard” gives Main Line, Searsport, St. Leonard. Only empty boxes are filled">Fill blanks from table names</button><span class="small muted" id="tlCount"></span></div>
+    <label class="row small" id="tlDelBox" style="gap:6px;margin:6px 0 0" hidden><input type="checkbox" id="tlDel" checked> <span id="tlDelTxt"></span></label>`, "Save", async () => {
+    read(); fr = $("tlFr").checked; const delEmpty = fr && $("tlDel")?.checked;
+    const u = used(); if (!u.length) return "Fill in at least one row.";
+    for (const [i, x] of u.entries()) if (x.miles && !milesExpr(x.miles) && isNaN(parseFloat(x.miles))) return `Row ${i + 1}: miles should be a number (or a sum like 12.4+3.1).`;
+    // new timetables (not freight only): one per table number and name not entered yet
+    const made = [];
+    if (!fr) {
+      const seen = new Set();
+      for (const x of u) { if (!x.no && !x.title) continue; const k = `${x.no}|${x.title}`.toLowerCase(); if (seen.has(k) || tblFor(x.no, x.title)) continue; seen.add(k);
+        const pd = x.date ? Core.parseMonthDate(x.date) : null; if (x.date && !pd) return `Table ${x.no || x.title}: type the date like September 24, 1944 (or leave it blank).`;
+        made.push({ rows: [], marks: [], marksTodo: true, hosted: false, condensed: false, rr: r.abbrev, tableNo: x.no, page: x.page, title: x.title, ...(x.service ? { service: x.service } : {}), tableDateText: x.date, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: x.tz || lastTz, basis: src.basis || "Standard time", notes: "", createdAt: new Date(Date.now() + made.length).toISOString() }); }
+    }
+    const old = g0.lines || [];
+    const lines = u.map(x => { const e = milesExpr(x.miles); const l = { ...(x._i != null && old[x._i] ? old[x._i] : {}), tableNo: x.no, page: x.page, tableTitle: x.title, name: x.line, from: x.from, to: x.to, miles: e ? e.total : x.miles };
+      for (const k of ["page", "tableTitle"]) if (!l[k]) delete l[k]; return l; });
+    const g = { ...(rrGuide.get(key) || g0), lines };
+    if (fr) { g.freightOnly = true; delete g.noTimes; } else delete g.freightOnly;
+    if (lines.some(l => String(l.miles || "").trim())) { g.milesFromLines = true; g.miles = linesMiles(g); }
+    delete g.milesParts;
+    let nSvc = 0;
+    try {
+      remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null);
+      await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).set(g); rrGuide.set(key, g);
+      for (const body of made) { const id = `${r.abbrev.replace(/[^A-Za-z0-9]/g, "")}-${String(body.tableNo).replace(/[^A-Za-z0-9]/g, "") || "x"}-${uid().slice(0, 4)}`; await S.db.doc(`${tablesPath()}/${id}`).set(body); }
+      // service changed on tables already entered (not for a freight-only railroad: its tables are lines)
+      if (!fr) { const done = new Set(); for (const x of u) { const t = tblFor(x.no, x.title); if (!t || done.has(t.id)) continue; done.add(t.id); if ((t.service || "") === (x.service || "")) continue;
+        remember(`${tablesPath()}/${t.id}`, t); const tb = structuredClone(t); if (x.service) tb.service = x.service; else delete tb.service;
+        const j = S.tables.findIndex(q => q.id === tb.id); if (j >= 0) S.tables[j] = tb; await saveTable(tb); nSvc++;
+        if (tb.service === "mixed") for (const y of allTrainDocs()) if (y.tables?.[tb.id] && !y.copyOf && !(y.tags || []).includes("mixed")) { const w = edit(y.id); w.tags = [...(w.tags || []), "mixed"]; } } }
+      let nDel = 0; if (delEmpty) for (const t of emptyTbls()) { await S.db.doc(`${tablesPath()}/${t.id}`).delete(); nDel++; }
+      notice(`Saved ${lines.length} line${lines.length === 1 ? "" : "s"}${made.length ? `, ${made.length} new timetable${made.length === 1 ? "" : "s"}` : ""}${nDel ? `; removed ${nDel} empty timetable${nDel === 1 ? "" : "s"} (now lines)` : ""}${nSvc ? `; service changed on ${nSvc} table${nSvc === 1 ? "" : "s"}` : ""}.`);
+    } catch { return "Couldn't save. Nothing may have changed: close this and try again."; }
+    if (made.length) LS.set("lastTz", made[made.length - 1].tz);
+    setTimeout(() => { rrStats = null; if (S.page === "railroads") renderRailroads(); renderContext(); }, 400);
+  });
+  const cell = (i, k, w, ph) => `<input data-tl="${i}" data-tlk="${k}" value="${esc(rows[i][k] || "")}" placeholder="${ph}" autocomplete="off" style="width:${w}">`;
+  const COLS = ["page", "no", "title", "line", "from", "to", "miles", "date"];
+  function read() { document.querySelectorAll("#tlRows [data-tl]").forEach(el => { const x = rows[+el.dataset.tl]; if (x) x[el.dataset.tlk] = el.value.trim(); }); }
+  function status() {
+    const n = used().length, nt = new Set(used().filter(x => x.no || x.title).map(x => `${x.no}|${x.title}`.toLowerCase())).size;
+    $("tlCount").textContent = n ? `${n} line${n === 1 ? "" : "s"} on ${nt} table${nt === 1 ? "" : "s"}` : "";
+    fr = $("tlFr").checked; document.querySelectorAll("#tlTable .tl-tt").forEach(c => c.hidden = fr);
+    const e = fr ? emptyTbls() : []; $("tlDelBox").hidden = !e.length;
+    if (e.length) $("tlDelTxt").textContent = `Remove the ${e.length} empty timetable${e.length === 1 ? "" : "s"} already entered for these tables (${e.slice(0, 5).map(tlab).join(", ")}${e.length > 5 ? "…" : ""}): they're kept as lines instead`;
+  }
+  function draw(focus) {
+    $("tlRows").innerHTML = rows.map((x, i) => { const same = i > 0 && rows[i - 1].no === x.no && rows[i - 1].title === x.title && (x.no || x.title);
+      return `<tr ${same ? `style="background:var(--accent-soft)"` : ""}><td>${cell(i, "page", "3.5em", "Page")}</td><td>${cell(i, "no", "3.5em", "No.")}</td><td>${cell(i, "title", "13em", "e.g. Main Line")}</td><td class="tl-tt"><select data-tl="${i}" data-tlk="service" aria-label="Service" title="The table's service: passenger trains, suburban/commuter (stations only) or freight only (stations only)">${T_SERVICE.map(([v]) => `<option value="${v}" ${v === (x.service || "") ? "selected" : ""}>${T_SERVICE_SHORT[v]}</option>`).join("")}</select></td><td>${cell(i, "line", "12em", "e.g. Conneaut Branch")}</td><td>${cell(i, "from", "9em", "From")}</td><td>${cell(i, "to", "9em", "To")}</td><td>${cell(i, "miles", "5em", "Mi.")}</td>
+      <td class="tl-tt">${tblFor(x.no, x.title) ? `<span class="muted">entered</span>` : cell(i, "date", "8em", "e.g. October, 1970")}</td><td class="tl-tt">${tblFor(x.no, x.title) ? "" : `<select data-tl="${i}" data-tlk="tz" aria-label="Time zone">${TZS.map(z => `<option ${z === x.tz ? "selected" : ""}>${z}</option>`).join("")}</select>`}</td>
+      <td class="rowbtns"><button type="button" class="ghost" data-tlsub="${i}" title="Another line under the same table" aria-label="Add a line under this table">＋</button><button type="button" class="ghost danger" data-tldel="${i}" aria-label="Remove row" ${rows.length === 1 ? "disabled" : ""}>✕</button></td></tr>`; }).join("");
+    status();
+    document.querySelectorAll("#tlRows [data-tl]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => { read(); status(); }));
+    // a table's service is one setting: changing it on one of its rows changes its other rows too
+    document.querySelectorAll('#tlRows [data-tlk="service"]').forEach(el => el.addEventListener("change", () => { const x = rows[+el.dataset.tl]; if (!(x.no || x.title)) return;
+      rows.forEach((y, j) => { if (y !== x && y.no === x.no && y.title === x.title) { y.service = x.service; const f = document.querySelector(`#tlRows [data-tl="${j}"][data-tlk="service"]`); if (f) f.value = x.service; } }); }));
+    // Tab out of a row's last box goes to the next row's first box, adding a row at the end (Dylan, Nov 27)
+    document.querySelectorAll("#tlRows [data-tl]").forEach(el => el.addEventListener("keydown", e => {
+      if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+      const boxes = [...el.closest("tr").querySelectorAll("[data-tl]")].filter(b => !b.closest("[hidden]"));
+      if (boxes[boxes.length - 1] !== el) return;
+      e.preventDefault(); e.stopPropagation(); read(); const i = +el.dataset.tl;
+      if (i === rows.length - 1) rows.push(blank(rows[i])); draw({ i: i + 1, k: "page" });
+    }));
+    document.querySelectorAll("#tlRows input[data-tlk]").forEach(el => el.addEventListener("keydown", e => {
+      if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); read(); const i = +el.dataset.tl;
+      if (i === rows.length - 1) rows.push(blank(rows[i])); draw({ i: i + 1, k: el.dataset.tlk });
+    }));
+    sheetKeys($("tlRows"), "input[data-tlk]", { enter: false });
+    document.querySelectorAll('#tlRows input[data-tlk="title"]').forEach(el => el.addEventListener("change", () => { read(); const i = +el.dataset.tl, gss = guessLine(rows[i].title);
+      for (let j = i; j < rows.length && (j === i || (rows[j].no === rows[i].no && rows[j].title === rows[i].title)); j++) { const x = rows[j]; if (j === i || !x.line) for (const k of ["line", "from", "to"]) { const v = k === "line" ? gss.name : gss[k]; if (v && !x[k]) { x[k] = v; const f = document.querySelector(`#tlRows [data-tl="${j}"][data-tlk="${k}"]`); if (f) f.value = v; } } } }));
+    document.querySelectorAll("[data-tlsub]").forEach(b => b.onclick = () => { read(); const i = +b.dataset.tlsub, x = rows[i]; rows.splice(i + 1, 0, { ...blank(x), page: x.page, no: x.no, title: x.title, service: x.service, tz: x.tz }); draw({ i: i + 1, k: "line" }); });
+    document.querySelectorAll("[data-tldel]").forEach(b => b.onclick = () => { read(); rows.splice(+b.dataset.tldel, 1); draw(); });
+    if (focus) { const f = document.querySelector(`#tlRows [data-tl="${focus.i}"][data-tlk="${focus.k}"]`); f?.focus(); f?.select?.(); }
+  }
+  $("tlFill").onclick = () => { read(); let n = 0; for (const x of rows) { const t = x.title || tblFor(x.no, "")?.title || ""; const gss = guessLine(t); for (const k of ["line", "from", "to"]) { const v = k === "line" ? gss.name : gss[k]; if (v && !x[k]) { x[k] = v; n++; } } } draw(); $("tlCount").textContent += n ? ` · ${n} box${n === 1 ? "" : "es"} filled from table names` : " · nothing to fill"; };
+  $("tlAddT").onclick = () => { read(); rows.push(blank(rows[rows.length - 1])); draw({ i: rows.length - 1, k: "no" }); };
+  $("tlFr").onchange = () => status();
+  draw({ i: rows.length - 1, k: rows[rows.length - 1].no ? "line" : "no" });
+}
 function bulkTablesDialog(r) {
   const src = curSource(); if (!src || !S.db) return;
   const mine = S.tables.filter(t => t.rr === r.abbrev).sort(guideOrder);
@@ -2915,13 +3186,13 @@ function bulkTablesDialog(r) {
   const pr = rrPageRange(S.sourceId, r);
   const lastNo = mine.map(t => parseInt(t.tableNo, 10)).filter(n => !isNaN(n)).sort((a, b) => b - a)[0];
   let rows = [];
-  const blank = prev => ({ no: prev && /^\d+$/.test(prev.no) ? String(+prev.no + 1) : "", page: prev?.page || "", title: "", date: prev?.date || "", tz: prev?.tz || lastTz, condensed: false });
+  const blank = prev => ({ no: prev && /^\d+$/.test(prev.no) ? String(+prev.no + 1) : "", page: prev?.page || "", title: "", date: prev?.date || "", tz: prev?.tz || lastTz, service: prev?.service || "", condensed: false });
   rows.push({ ...blank(null), no: lastNo ? String(lastNo + 1) : "", page: mine.length ? (mine[mine.length - 1].page || "") : pr ? String(pr[0]) : "" });
   const pageNote = pr ? ` Its pages in this guide: ${esc(pr[0] === pr[1] ? String(pr[0]) : pr[0] + "–" + pr[1])}.` : "";
   dialog(`<h2>Add ${esc(rrLabel(r))} tables</h2>
-    <p class="small muted" style="margin:0 0 6px">One row per table in ${esc(src.name)}.${pageNote} Reference marks and trains are added when you get to each table; until then its summary line says the marks aren't entered yet. A new row copies the page, date and time zone of the row above.</p>
+    <p class="small muted" style="margin:0 0 6px">One row per table in ${esc(src.name)}.${pageNote} Reference marks and trains are added when you get to each table; until then its summary line says the marks aren't entered yet. A new row copies the page, date, time zone and service of the row above.</p>
     ${mine.length ? `<details class="small" style="margin:0 0 8px"><summary>Already entered: ${mine.length} table${mine.length === 1 ? "" : "s"}</summary><div class="muted" style="margin:4px 0 0 12px">${mine.map(t => `${esc(tableName(t))}${t.page ? " · p. " + esc(t.page) : ""}${t.tableDateText ? " · " + esc(t.tableDateText) : ""} · ${esc(t.tz || "")}`).join("<br>")}</div></details>` : ""}
-    <div style="max-height:52vh;overflow:auto"><table class="sheet small" id="bkTable"><thead><tr><th>No.</th><th>Page</th><th>Table name</th><th>Table date</th><th>Zone</th><th title="Condensed table">Cond.</th><th></th></tr></thead><tbody id="bkRows"></tbody></table></div>
+    <div style="max-height:52vh;overflow:auto"><table class="sheet small" id="bkTable"><thead><tr><th>No.</th><th>Page</th><th>Table name</th><th>Table date</th><th>Zone</th><th>Service</th><th title="Condensed table">Cond.</th><th></th></tr></thead><tbody id="bkRows"></tbody></table></div>
     <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="small-btn" id="bkAdd">＋ Add a row</button><button type="button" class="small-btn" id="bkPaste" title="Paste rows from a spreadsheet: number, page, name, date, zone">Paste rows…</button><span class="small muted" id="bkCount"></span></div>`, "Add tables", async () => {
     read();
     const used = rows.filter(x => x.no || x.title || x.page || x.date);
@@ -2932,7 +3203,7 @@ function bulkTablesDialog(r) {
       const pd = x.date ? Core.parseMonthDate(x.date) : null;
       if (x.date && !pd) return `${lab}: type the date like September 24, 1944 (or leave it blank).`;
       if (x.no && !x.title && (mine.some(t => String(t.tableNo).trim() === x.no) || used.filter(y => y.no === x.no).length > 1)) return `${lab} is already listed. Give each part its own name so they can be told apart.`;
-      out.push({ rows: [], marks: [], marksTodo: true, hosted: false, condensed: !!x.condensed, rr: r.abbrev, tableNo: x.no, page: x.page, title: x.title, tableDateText: x.date, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: x.tz, basis: src.basis || "Standard time", notes: "", createdAt: new Date(Date.now() + i).toISOString() });
+      out.push({ rows: [], marks: [], marksTodo: true, hosted: false, condensed: !!x.condensed, rr: r.abbrev, tableNo: x.no, page: x.page, title: x.title, ...(x.service ? { service: x.service } : {}), tableDateText: x.date, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: x.tz, basis: src.basis || "Standard time", notes: "", createdAt: new Date(Date.now() + i).toISOString() });
     }
     const ids = [];
     try { for (const body of out) { const id = `${r.abbrev.replace(/[^A-Za-z0-9]/g, "")}-${body.tableNo.replace(/[^A-Za-z0-9]/g, "") || "x"}-${uid().slice(0, 4)}`; await S.db.doc(`${tablesPath()}/${id}`).set(body); ids.push(id); } }
@@ -2945,6 +3216,7 @@ function bulkTablesDialog(r) {
   function draw(focus) {
     $("bkRows").innerHTML = rows.map((x, i) => `<tr><td>${cell(i, "no", "4em", "No.")}</td><td>${cell(i, "page", "4em", "Page")}</td><td>${cell(i, "title", "20em", "e.g. Chicago and Los Angeles")}</td><td>${cell(i, "date", "10em", "e.g. January, 1971")}</td>
       <td><select data-bk="${i}" data-bkk="tz" aria-label="Time zone" style="min-width:4.5em">${TZS.map(z => `<option ${z === x.tz ? "selected" : ""}>${z}</option>`).join("")}</select></td>
+      <td><select data-bk="${i}" data-bkk="service" aria-label="Service" title="Passenger trains, mixed trains, suburban/commuter (stations only) or freight only (stations only)">${T_SERVICE.map(([v]) => `<option value="${v}" ${v === (x.service || "") ? "selected" : ""}>${T_SERVICE_SHORT[v]}</option>`).join("")}</select></td>
       <td style="text-align:center"><input type="checkbox" data-bk="${i}" data-bkk="condensed" aria-label="Condensed table" ${x.condensed ? "checked" : ""}></td>
       <td class="rowbtns"><button type="button" class="ghost danger" data-bkdel="${i}" aria-label="Remove row" ${rows.length === 1 ? "disabled" : ""}>✕</button></td></tr>`).join("");
     const n = rows.filter(x => x.no || x.title || x.page || x.date).length;
@@ -2969,7 +3241,7 @@ function bulkTablesDialog(r) {
       for (const ln of $("bkPasteTxt").value.split(/\r?\n/).map(q => q.trim()).filter(Boolean)) {
         const c = (ln.includes("\t") ? ln.split("\t") : ln.split(/\s*\|\s*/)).map(q => q.trim());
         const prev = rows[rows.length - 1], z = (c[4] || "").toUpperCase().replace(/[^A-Z]/g, "").replace(/^([AECMP])S?T$/, "$1T");
-        rows.push({ no: c[0] || "", page: c[1] || prev?.page || "", title: c[2] || "", date: c[3] || prev?.date || "", tz: TZS.includes(z) ? z : prev?.tz || lastTz, condensed: false });
+        rows.push({ no: c[0] || "", page: c[1] || prev?.page || "", title: c[2] || "", date: c[3] || prev?.date || "", tz: TZS.includes(z) ? z : prev?.tz || lastTz, service: prev?.service || "", condensed: false });
       }
       if (!rows.length) rows.push(blank(null));
       box.remove(); $("bkPaste").disabled = false; draw();
@@ -3791,12 +4063,11 @@ async function exportServedBy() {
 
 // ---------- railroads page ----------
 const RR_FIELDS = [
-  ["common", "Short name", "The name the railroad itself went by, e.g. Santa Fe; Rock Island; California Western", 1],
-  ["nickname", "Nicknames", "Nicknames and slogans, with where they're used, e.g. The Redwood Route (its timetable); Skunk Train (popular)", 1],
+  ["common", "Short name", "The name with Railroad or Railway but no Company or Inc., e.g. Bangor and Aroostook Railroad; Vermont Railway", 1],
+  ["nickname", "Nicknames", "Other names it went by and slogans, with where they're used, e.g. Santa Fe; Rock Island; Skunk Train (popular)", 1],
   ["name", "Business name", "The company's legal name, e.g. The Atchison, Topeka and Santa Fe Railway Company", 1],
   ["otherNames", "Other names and marks", "Names it appears under, one per line, e.g. Penn Central, PC. These also help match stations' “served by” listings.", 3],
-  ["kind", "Service", "", 1],
-  ["rrType", "Type of railroad", "e.g. Terminal, Switching, Freight", 1],
+  ["rrType", "Type of railroad", "e.g. Passenger, Freight, Terminal (commas for several)", 1],
   ["geography", "Where it runs", "e.g. Aberdeen–Star, through the Sandhills", 1],
   ["states", "States", "e.g. N.C. (more than one: N.C., S.C.)", 1],
   ["hq", "Headquarters", "City, e.g. Chicago, Ill.", 1],
@@ -3810,7 +4081,7 @@ const RR_FIELDS = [
   ["colorNote", "Color based on", "e.g. Tuscan red passenger cars", 1],
   ["formedFrom", "Formed from / predecessors", "e.g. Pennsylvania Railroad; New York Central System", 2],
   ["became", "Became / successors", "e.g. Conrail (freight); Amtrak took over intercity passenger trains May 1, 1971", 2],
-  ["parent", "Owned or controlled by", "e.g. Southern Pacific (subsidiary); jointly by PRR and CNJ", 1],
+  ["parent", "Ownership notes", "How it was held, e.g. leased 1901; controlled through stock (the owners themselves go under Ownership below)", 1],
   ["passenger", "Passenger service notes", "e.g. Main routes, named trains, how passenger service ended", 3],
   ["lines", "Lines served", "One line or route per line, e.g. Chicago–Omaha main line; Savanna–Dubuque branch. Worth filling in for freight railroads, and for lines that lost passenger service", 4],
   ["notes", "Other notes", "Nicknames, slogans, anything else that isn't tied to one guide", 3],
@@ -3838,26 +4109,33 @@ const rrActiveOn = (r, iso) => { if (!iso) return true; const { a, b } = rrSpan(
 const rrNameOn = (r, iso) => { if (!r) return ""; if (iso) for (const p of r.periods || []) { const a = rrDate(p.from, false) || rrDate(p.chartered, false), b = rrDate(p.to, true); if (p.name && (!a || a <= iso) && (!b || b >= iso)) return p.name; } return r.name || ""; };
 const rrBizName = ab => rrNameOn(S.rrByAbbrev?.get(ab) || S.railroads.find(x => x.abbrev === ab), S.sources.find(x => x.id === S.sourceId)?.date || "");
 const rrLabel = r => r.common || r.name || r.abbrev;
+// ownership (Dylan, Nov 27): a railroad's owners over time, owners: [{rr: <railroad id>, from, to, note}]; several at once for joint ownership
+// (PRSL: PRR and Reading until 1968, then Penn Central and Reading). Subsidiaries are worked out from the other railroads' owners.
+const ownCovers = (o, iso) => { if (!iso) return true; const a = rrDate(o.from, false), b = rrDate(o.to, true); return (!a || a <= iso) && (!b || b >= iso); };
+const rrOwnersOn = (r, iso) => (r?.owners || []).filter(o => o.rr && ownCovers(o, iso));
+const rrSubsOf = (r, iso) => S.railroads.filter(x => x.id !== r.id && (x.owners || []).some(o => o.rr === r.id && ownCovers(o, iso))).sort((a, b) => rrLabel(a).localeCompare(rrLabel(b)));
+const ownSpan = o => [o.from, o.to].some(Boolean) ? `${o.from || "…"}–${o.to || ""}`.replace(/–$/, " on") : "";
 // freight only on a date: marked freight only, or every kind of passenger service had ended before it
 const rrFreightOn = (r, iso, srcId = S.sourceId) => r.kind === "freight" || !!rrGuide.get(`${srcId}|${r?.id}`)?.freightOnly || (!!iso && !!rrDate(r.passengerEnd, true) && rrDate(r.passengerEnd, true) < iso);
 // kinds of railroad to flag (Terminal, Switching...): suggestions, plus any typed before
-const RR_TYPES = ["Freight", "Terminal", "Switching", "Belt line", "Bridge", "Short line", "Industrial", "Logging", "Mining", "Interurban", "Tourist"];
+const RR_TYPES = ["Passenger", "Commuter", "Freight", "Terminal", "Switching", "Belt line", "Bridge", "Short line", "Industrial", "Logging", "Mining", "Interurban", "Tourist"];
 const rrTypeOptions = () => [...new Set([...RR_TYPES, ...S.railroads.flatMap(r => String(r.rrType || "").split(/\s*,\s*/)).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
 const rrTypeList = () => `<datalist id="rrTypeList">${rrTypeOptions().map(t => `<option value="${esc(t)}">`).join("")}</datalist>`;
 const RR_KINDS = [["", "Passenger and freight"], ["passenger", "Passenger only"], ["freight", "Freight only (no passenger trains)"]];
 const kindLabel = v => (RR_KINDS.find(k => k[0] === (v || "")) || RR_KINDS[0])[1];
 // a railroad's pages for one guide: general equipment, notes common to its schedules, page numbers (sources/<guide>/rrpages/<railroad id>)
 const RRG_FIELDS = [
-  ["offices", "Executive and general offices", "As printed, e.g. 139 West Van Buren Street, Chicago, Ill. 60605", 2],
-  ["otherOffices", "General offices in other places", "e.g. Rock Island Building, Des Moines, Iowa", 2],
+  ["offices", "Offices", "As printed, executive, general and other offices, e.g. 139 West Van Buren Street, Chicago, Ill. 60605", 3],
   ["miles", "Route miles", "e.g. 7,500", 1],
   ["pages", "Guide pages", "e.g. 140–143 (sets its place in the Guide's order)", 1],
   ["subsidiaries", "Subsidiary railroads", "One per line, e.g. Warren & Ouachita Valley Railway Co.", 2],
-  ["equipment", "General equipment and consist notes", "The railroad's own equipment section, when it isn't tied to one table (e.g. the B&O's): trains, cars and where they run", 6],
   ["footnotes", "Notes common to all its schedules", "e.g. baggage rules, reservations, children's fares", 3],
   ["notes", "Other notes for this guide", "", 3],
 ];
 const rrGuide = new Map();   // "<source>|<railroad id>" -> its doc for that guide ({} once read and empty)
+const rrPending = new Set();   // "<source>|<railroad id>" sections with a save on its way (a live snapshot doesn't replace them meanwhile)
+const rrServer = new Map();   // the latest copy the database sent for each section, taken up once the save has landed
+const rrSettle = key => setTimeout(() => { rrPending.delete(key); if (rrServer.has(key)) rrGuide.set(key, rrServer.get(key)); }, 800);
 // every railroad's section for a guide, read in one go (for page numbers); fills rrGuide
 const rrPagesRead = new Set();
 async function loadRRPages(srcId) {
@@ -3867,11 +4145,14 @@ async function loadRRPages(srcId) {
 // a railroad's pages in a guide, "140–143" -> [140, 143]
 const rrPageRange = (srcId, r) => { const m = String(rrGuide.get(`${srcId}|${r?.id}`)?.pages || "").match(/(\d+)(?:\s*[-–—]\s*(\d+))?/); return m ? [+m[1], +(m[2] || m[1])] : null; };
 let rrSel = "", rrTimer = null, rrStats = null, rrgTimer = null;
+const rrSaving = new Set();   // railroad ids with a save on its way (the live list keeps their local copy meanwhile)
+let rrListTop = 0, rrListFind = "";
 async function renderRailroads() {
   const el = $("rrPage"); if (!S.db) { el.innerHTML = `<div class="card">Saving isn't available in this view.</div>`; return; }
   const src0 = S.sources.find(x => x.id === S.sourceId), onDate = src0?.date || "", onlyActive = LS.get("rrActive", true) && !!onDate;
   await loadRRPages(S.sourceId);
   if (LS.get("rrView", "list") === "sheet") return renderFreightSheet(el, src0, onDate);
+  if (LS.get("rrView", "list") === "pages") return renderPagesSheet(el, src0, onDate);
   const pgOf = r => rrPageRange(S.sourceId, r), byPage = LS.get("rrByPage", false);
   const all = [...S.railroads].sort((a, b) => byPage ? ((pgOf(a)?.[0] ?? 1e9) - (pgOf(b)?.[0] ?? 1e9)) || rrLabel(a).localeCompare(rrLabel(b)) : rrLabel(a).localeCompare(rrLabel(b)));
   if (!rrStats) { el.innerHTML = `<div class="card">Gathering railroads…</div>`; try { rrStats = await homeData(); } catch { rrStats = []; } }
@@ -3882,6 +4163,8 @@ async function renderRailroads() {
   const hideMixed = LS.get("rrHideMixed", false);
   let list = onlyActive ? all.filter(x => rrActiveOn(x, onDate) || inGuide(x.abbrev) || x.id === rrSel) : all;
   if (hideMixed) list = list.filter(x => !mixedOnly(x.abbrev) || x.id === rrSel);
+  const hideFreight = LS.get("rrHideFreight", false);
+  if (hideFreight) list = list.filter(x => !rrFreightOn(x, onDate) || x.id === rrSel);
   const hiddenN = all.length - list.length;
   if (!rrSel || !list.some(r => r.id === rrSel)) rrSel = LS.get("rrSel", "") && list.some(r => r.id === LS.get("rrSel", "")) ? LS.get("rrSel", "") : (list[0]?.id || "");
   const r = list.find(x => x.id === rrSel);
@@ -3892,10 +4175,11 @@ async function renderRailroads() {
   const nUsed = ab => used(ab).reduce((a, x) => a + x.trs.length, 0);
   // a mark is "in use" once any table, train, or through-service link anywhere refers to it
   const inUse = ab => used(ab).length > 0 || rrStats.some(d => d.trains.some(tr => [...(tr.throughFrom || []), ...(tr.throughTo || [])].some(c => c?.rr === ab)));
+  const keepTop = $("rrList")?.scrollTop ?? rrListTop, keepFind = $("rrFind")?.value ?? rrListFind;
   el.innerHTML = `
-    <div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><div class="row" style="gap:12px;align-items:baseline"><h2 style="margin:0">Railroads</h2>${rrViewSwitch()}</div><div class="row" style="gap:10px;align-items:center">${onDate ? `<label class="row small" style="gap:6px" title="Hide railroads whose dates show they weren't running then. Railroads with tables or trains in this guide always show."><input type="checkbox" id="rrActive" ${onlyActive ? "checked" : ""}> Only those running in ${esc(src0.dateText || onDate)}</label>` : ""}<label class="row small" style="gap:6px" title="List railroads by their pages in this guide instead of by name"><input type="checkbox" id="rrByPage" ${byPage ? "checked" : ""}> Guide order</label><label class="row small" style="gap:6px" title="Hide railroads whose only trains in this guide are mixed trains"><input type="checkbox" id="rrHideMixed" ${hideMixed ? "checked" : ""}> Hide mixed-only</label>${hiddenN ? `<span class="small muted">${hiddenN} hidden</span>` : ""}<input type="search" id="rrFind" placeholder="Find a railroad" style="width:220px"><button class="small-btn" id="rrAdd">＋ Add a railroad</button></div></div></div>
-    <div class="rrwrap">
-      <div class="card rrlist"><ul id="rrList">${list.map(x => `<li><button data-rr="${esc(x.id)}" aria-current="${x.id === rrSel}"><b>${x.color ? `<span class="rrsw" style="background:${esc(x.color)}"></span>` : ""}${esc(rrLabel(x))}</b>${x.common && x.name ? `<span class="muted small">${esc(x.name)}</span>` : ""}${x.nickname ? `<span class="muted small">“${esc(x.nickname)}”</span>` : ""}<span class="muted small">${esc(x.abbrev)}${pgOf(x) ? ` · p. ${pgOf(x)[0]}${pgOf(x)[1] !== pgOf(x)[0] ? "–" + pgOf(x)[1] : ""}` : ""}${rrFreightOn(x, onDate) ? " · freight only" : ""}${rrGuide.get(`${S.sourceId}|${x.id}`)?.noTimes ? " · no timetables in this guide" : ""}${onDate && !rrActiveOn(x, onDate) ? " · not running then" : ""}${mixedOnly(x.abbrev) ? " · mixed only" : ""}${x.from || x.to ? " · " + esc([x.from, x.to].filter(Boolean).join(" – ")) : ""}${nUsed(x.abbrev) ? " · " + nUsed(x.abbrev) + " trains" : ""}</span></button></li>`).join("")}</ul></div>
+    <div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><div class="row" style="gap:12px;align-items:baseline"><h2 style="margin:0">Railroads</h2>${rrViewSwitch()}</div><div class="row" style="gap:10px;align-items:center">${onDate ? `<label class="row small" style="gap:6px" title="Hide railroads whose dates show they weren't running then. Railroads with tables or trains in this guide always show."><input type="checkbox" id="rrActive" ${onlyActive ? "checked" : ""}> Only those running in ${esc(src0.dateText || onDate)}</label>` : ""}<label class="row small" style="gap:6px" title="List railroads by their pages in this guide instead of by name"><input type="checkbox" id="rrByPage" ${byPage ? "checked" : ""}> Guide order</label><label class="row small" style="gap:6px" title="Hide railroads whose only trains in this guide are mixed trains"><input type="checkbox" id="rrHideMixed" ${hideMixed ? "checked" : ""}> Hide mixed-only</label><label class="row small" style="gap:6px" title="Hide railroads that are freight only in this guide (marked freight only, or passenger service ended before its date), to find the next passenger railroad"><input type="checkbox" id="rrHideFreight" ${hideFreight ? "checked" : ""}> Hide freight only</label>${hiddenN ? `<span class="small muted">${hiddenN} hidden</span>` : ""}<input type="search" id="rrFind" placeholder="Find a railroad" style="width:220px"><button class="small-btn" id="rrAdd">＋ Add a railroad</button></div></div></div>
+    <div class="rrwrap rrstack">
+      <div class="card rrlist"><ul id="rrList">${list.map(x => `<li><button data-rr="${esc(x.id)}" aria-current="${x.id === rrSel}"><b>${x.color ? `<span class="rrsw" style="background:${esc(x.color)}"></span>` : ""}${esc(rrLabel(x))}</b>${x.common && x.name ? `<span class="muted small">${esc(x.name)}</span>` : ""}${x.nickname ? `<span class="muted small">“${esc(x.nickname)}”</span>` : ""}<span class="muted small">${esc(x.abbrev)}${pgOf(x) ? ` · p. ${pgOf(x)[0]}${pgOf(x)[1] !== pgOf(x)[0] ? "–" + pgOf(x)[1] : ""}` : ""}${rrFreightOn(x, onDate) ? " · freight only" : ""}${rrGuide.get(`${S.sourceId}|${x.id}`)?.noTimes && !rrFreightOn(x, onDate) ? " · no timetables in this guide" : ""}${onDate && !rrActiveOn(x, onDate) ? " · not running then" : ""}${mixedOnly(x.abbrev) ? " · mixed only" : ""}${x.from || x.to ? " · " + esc([x.from, x.to].filter(Boolean).join(" – ")) : ""}${nUsed(x.abbrev) ? " · " + nUsed(x.abbrev) + " trains" : ""}</span></button></li>`).join("")}</ul></div>
       <div class="card rredit">${r ? `
         <div class="row" style="justify-content:space-between;align-items:baseline"><h2 class="rec-title">${esc(rrLabel(r))}</h2>${onDate && rrNameOn(r, onDate) && rrNameOn(r, onDate) !== r.common ? `<span class="small muted" title="Its formal name on the guide's date">${esc(src0.dateText || onDate)}: ${esc(rrNameOn(r, onDate))}</span>` : ""}<span class="small muted" id="rrSaved"></span></div>
         <div class="rrtabs" role="tablist">${[["rr", "Railroad"], ...S.sources.filter(x => x.id === S.sourceId || rrStats.some(d => d.src.id === x.id && d.tables.length)).sort((a, b) => (a.date || "").localeCompare(b.date || "")).map(x => ["g:" + x.id, x.name.replace(/^Official Guide\s+/i, "")])].map(([k, l]) => `<button role="tab" data-rrtab="${esc(k)}" aria-selected="${rrTabNow === k}">${esc(l)}${k.startsWith("g:") && u.some(y => "g:" + y.src.id === k) ? ` <span class="muted small">· ${(n => n + (n === 1 ? " table" : " tables"))(u.find(y => "g:" + y.src.id === k).ts.length)}</span>` : ""}</button>`).join("")}</div>
@@ -3904,6 +4188,7 @@ async function renderRailroads() {
           : `<div class="row small" style="gap:6px;align-items:center;margin:2px 0 10px"><span class="muted">Code on tables</span><input id="rrAbbrev" value="${esc(r.abbrev)}" autocomplete="off" style="width:110px"><button class="small-btn" id="rrAbbrevSave">Change</button><span class="muted">Not used on any table or train yet, so it can still be changed.</span></div>`}
         ${S.viewOnly ? `<dl class="rrview">${RR_FIELDS.filter(([k]) => k !== "name" && r[k]).map(([k, label]) => `<dt>${esc(label)}</dt><dd>${k === "color" ? `<span class="rrsw" style="background:${esc(r.color)}"></span>` : ""}${esc(k === "kind" ? kindLabel(r[k]) : r[k])}</dd>`).join("") || `<dd class="muted">No details entered yet.</dd>`}</dl>` : ""}<div class="fields edit-only">${RR_FIELDS.map(([k, label, ph, rows]) => `<label class="f" style="grid-column:${rows > 1 || k === "name" || k === "common" || k === "nickname" ? "1/-1" : "auto"}"><span>${esc(label)}</span>${k === "kind" ? `<select data-rrf="kind">${RR_KINDS.map(([v, l]) => `<option value="${v}" ${(r.kind || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : k === "color" ? `<span class="row" style="gap:6px;flex-wrap:nowrap"><input type="color" data-rrcolor value="${esc(/^#[0-9a-f]{6}$/i.test(r.color || "") ? r.color : "#888888")}" aria-label="Pick the map color" style="width:44px;height:32px;padding:2px"><input data-rrf="color" value="${esc(r.color || "")}" placeholder="${esc(ph)}" autocomplete="off" style="flex:1" title="The color this railroad's trains and routes get on the map"></span>` : rows > 1 ? `<textarea data-rrf="${k}" rows="${rows}" placeholder="${esc(ph)}">${esc(r[k] || "")}</textarea>` : `<input data-rrf="${k}" value="${esc(r[k] || "")}" placeholder="${esc(ph)}" autocomplete="off"${k === "rrType" ? ` list="rrTypeList" title="Flag the kind of railroad. Pick one or type your own; separate more than one with commas."` : ""}>`}</label>`).join("")}${rrTypeList()}</div>
         ${rrPeriodsHTML(r, onDate)}
+        ${rrOwnersHTML(r, onDate)}
         ${r.offices || r.miles ? `<p class="small muted">Older entries kept on the railroad itself (they belong to a guide now): ${esc([r.offices && "offices: " + r.offices.replace(/\n/g, "; "), r.miles && "route miles: " + r.miles].filter(Boolean).join(" · "))}</p>` : ""}
         <h2 style="margin-top:16px">In your timetables (all guides)</h2>
         ${u.length ? `<ul class="attn">${u.map(x => `<li><b>${esc(x.src.name)}</b>: ${x.ts.map(t => `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: x.src.id, table: t.id, train: "", mode: "grid" }))}'>${esc(tlab(t))}</button>`).join(", ") || "no tables of its own"} · ${x.trs.length} train${x.trs.length === 1 ? "" : "s"}</li>`).join("")}</ul>` : `<p class="small muted">Not used on any table or train yet.</p>`}
@@ -3912,9 +4197,14 @@ async function renderRailroads() {
     </div>`;
   wireRRView(el);
   el.querySelectorAll("[data-rr]").forEach(b => b.onclick = () => { rrSel = b.dataset.rr; LS.set("rrSel", rrSel); renderRailroads(); });
+  // keep the list where it was (and the find text) when a railroad is picked or the page comes back; bring the picked one into view if it's off screen
+  { const ul = $("rrList"); if (ul) { ul.scrollTop = keepTop; ul.onscroll = () => { rrListTop = ul.scrollTop; };
+      const cur = ul.querySelector('[aria-current="true"]'); if (cur) { const a = cur.offsetTop - ul.offsetTop, b = a + cur.offsetHeight; if (a < ul.scrollTop || b > ul.scrollTop + ul.clientHeight) cur.scrollIntoView({ block: "nearest" }); rrListTop = ul.scrollTop; } }
+    if (keepFind && $("rrFind")) { $("rrFind").value = keepFind; const q = keepFind.toLowerCase(); el.querySelectorAll("#rrList li").forEach(li => li.hidden = !li.textContent.toLowerCase().includes(q)); } }
   el.querySelectorAll("[data-rrtab]").forEach(b => b.onclick = () => { const k = b.dataset.rrtab; LS.set("rrTab", k); if (k.startsWith("g:") && k.slice(2) !== S.sourceId) { S.sourceId = k.slice(2); LS.set("source", S.sourceId); S.tableId = ""; rrStats = null; subscribeSource(); } renderRailroads(); });
   if ($("rrActive")) $("rrActive").onchange = e => { LS.set("rrActive", e.target.checked); renderRailroads(); };
   $("rrHideMixed").onchange = e => { LS.set("rrHideMixed", e.target.checked); renderRailroads(); };
+  $("rrHideFreight").onchange = e => { LS.set("rrHideFreight", e.target.checked); renderRailroads(); };
   $("rrByPage").onchange = e => { LS.set("rrByPage", e.target.checked); renderRailroads(); };
   if ($("rrAbbrevSave")) $("rrAbbrevSave").onclick = async () => {
     const rr = S.railroads.find(x => x.id === rrSel); const v = $("rrAbbrev").value.trim();
@@ -3926,8 +4216,9 @@ async function renderRailroads() {
     try { await S.db.doc(`railroads/${id}`).set(body); S.rrByAbbrev = new Map(S.railroads.map(r => [r.abbrev, r])); notice(`Short name changed to ${esc(v)}.`); renderRailroads(); } catch { notice("Couldn't save the new short name."); }
   };
   el.querySelectorAll("[data-gotbl]").forEach(b => b.onclick = () => goTo(JSON.parse(b.dataset.gotbl)));
+  el.querySelectorAll("[data-rrnav]").forEach(b => b.onclick = () => { rrSel = b.dataset.rrnav; LS.set("rrSel", rrSel); LS.set("rrTab", "g:" + S.sourceId); renderRailroads(); $("rrPage")?.scrollIntoView?.({ block: "start" }); });
   wireRRGuide(r);
-  $("rrFind").oninput = e => { const q = e.target.value.toLowerCase(); el.querySelectorAll("#rrList li").forEach(li => li.hidden = q && !li.textContent.toLowerCase().includes(q)); };
+  $("rrFind").oninput = e => { rrListFind = e.target.value; const q = e.target.value.toLowerCase(); el.querySelectorAll("#rrList li").forEach(li => li.hidden = q && !li.textContent.toLowerCase().includes(q)); };
   $("rrAdd").onclick = () => dialog(`<h2>Add a railroad</h2><div class="fields"><label class="f" style="grid-column:1/-1"><span>Business name</span><input id="dRRName2" placeholder="e.g. Napierville Junction Railway"></label><label class="f"><span>Code on tables</span><input id="dRRAb2" placeholder="e.g. NJ"></label></div>`, "Add", async () => {
     const name = $("dRRName2").value.trim(), ab = $("dRRAb2").value.trim(); if (!name || !ab) return "Give it a full name and a short name.";
     if (S.railroads.some(x => x.abbrev === ab)) return "That short name is already used.";
@@ -3938,10 +4229,12 @@ async function renderRailroads() {
   const pickC = el.querySelector("[data-rrcolor]"), textC = el.querySelector('[data-rrf="color"]');
   if (pickC && textC) { pickC.addEventListener("input", () => { textC.value = pickC.value; textC.dispatchEvent(new Event("input")); }); textC.addEventListener("input", () => { if (/^#[0-9a-f]{6}$/i.test(textC.value.trim())) pickC.value = textC.value.trim(); }); }
   const saveRR = (rr, now) => {
-    $("rrSaved").textContent = "Saving…"; clearTimeout(rrTimer);
+    const msg = t => { if ($("rrSaved")) $("rrSaved").textContent = t; };
+    msg("Saving…"); clearTimeout(rrTimer); rrSaving.add(rr.id);
     rrTimer = setTimeout(async () => {
-      const { id, ...body } = rr; remember(`railroads/${id}`, S.railroads.find(x => x.id === id));
-      try { await S.db.doc(`railroads/${id}`).set(body); $("rrSaved").textContent = "Saved"; } catch { $("rrSaved").textContent = "Couldn't save"; }
+      const cur = S.railroads.find(x => x.id === rr.id) || rr, { id, ...body } = cur; remember(`railroads/${id}`, cur);
+      try { await S.db.doc(`railroads/${id}`).set(body); msg("Saved"); } catch { msg("Couldn't save"); }
+      finally { setTimeout(() => rrSaving.delete(id), 1500); }
     }, now ? 0 : 600);
   };
   el.querySelectorAll("[data-rrf]").forEach(inp => inp.addEventListener("input", () => {
@@ -3952,43 +4245,134 @@ async function renderRailroads() {
   el.querySelectorAll("[data-pd]").forEach(inp => inp.addEventListener("input", () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; rr.periods[+inp.dataset.pd][inp.dataset.pk] = inp.value; saveRR(rr); }));
   if ($("pdAdd")) $("pdAdd").onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; (rr.periods ||= []).push({ name: "", chartered: "", from: "", to: "" }); saveRR(rr, true); renderRailroads(); };
   el.querySelectorAll("[data-pddel]").forEach(b => b.onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; rr.periods.splice(+b.dataset.pddel, 1); if (!rr.periods.length) delete rr.periods; saveRR(rr, true); renderRailroads(); });
+  // ownership rows
+  el.querySelectorAll("input[data-ow]").forEach(inp => inp.addEventListener("input", () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; if (!rr?.owners?.[+inp.dataset.ow]) return; rr.owners[+inp.dataset.ow][inp.dataset.ok] = inp.value; saveRR(rr); }));
+  el.querySelectorAll("input[data-ow]").forEach(inp => inp.addEventListener("change", () => setTimeout(() => { if (!document.activeElement?.dataset?.ow) renderRailroads(); }, 0)));
+  // picking an owner saves without redrawing: typing a name in the closed list fires change on every letter ("D" picked Delaware and Hudson
+  // before "Detroit" was typed), so the page redraws only once the list loses focus
+  el.querySelectorAll("select[data-ow]").forEach(sel => { sel.addEventListener("change", () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr?.owners?.[+sel.dataset.ow]) return; rr.owners[+sel.dataset.ow].rr = sel.value; saveRR(rr); });
+    sel.addEventListener("blur", () => setTimeout(() => { if (!document.activeElement?.dataset?.ow) renderRailroads(); }, 0)); });
+  if ($("owAdd")) $("owAdd").onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; (rr.owners ||= []).push({ rr: "", from: "", to: "", note: "" }); saveRR(rr, true); renderRailroads(); setTimeout(() => $("rrPage")?.querySelector(`select[data-ow="${rr.owners.length - 1}"]`)?.focus(), 0); };
+  el.querySelectorAll("[data-owdel]").forEach(b => b.onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; rr.owners.splice(+b.dataset.owdel, 1); if (!rr.owners.length) delete rr.owners; saveRR(rr, true); renderRailroads(); });
   el.querySelectorAll("[data-pdmove]").forEach(b => b.onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; const i = +b.dataset.pdmove, j = i + +b.dataset.by; if (j < 0 || j >= rr.periods.length) return; [rr.periods[i], rr.periods[j]] = [rr.periods[j], rr.periods[i]]; saveRR(rr, true); renderRailroads(); });
 }
 // ---------- freight-only railroads: one quick sheet per guide ----------
 // railroads the Guide lists with no passenger trains: name as printed, where it runs, states, route miles, pages.
 // Name, place and states go on the railroad record (all guides); miles and pages on its section for this guide (rrpages), with freightOnly.
-const rrViewSwitch = () => { const v = LS.get("rrView", "list"); return `<div class="rrtabs" role="tablist" style="margin:0;border:0">${[["list", "Records"], ["sheet", "Freight-only sheet"]].map(([k, l]) => `<button role="tab" data-rrview="${k}" aria-selected="${v === k}" style="border-radius:6px;border-bottom:1px solid var(--rule)">${l}</button>`).join("")}</div>`; };
+const rrViewSwitch = () => { const v = LS.get("rrView", "list"); return `<div class="rrtabs" role="tablist" style="margin:0;border:0">${[["list", "Records"], ["pages", "Pages from the index"], ["sheet", "Freight-only sheet"]].map(([k, l]) => `<button role="tab" data-rrview="${k}" aria-selected="${v === k}" style="border-radius:6px;border-bottom:1px solid var(--rule)">${l}</button>`).join("")}</div>`; };
 const wireRRView = el => el.querySelectorAll("[data-rrview]").forEach(b => b.onclick = () => { LS.set("rrView", b.dataset.rrview); renderRailroads(); });
 // a code for the tables from the name: initials, leaving out Railroad/Railway/Company and small words (Aberdeen and Rockfish Railroad -> AR)
 function rrCodeFor(name) {
-  const skip = /^(and|of|the|&|railroad|railway|rail|road|company|co\.?|inc\.?|corporation|corp\.?|ltd\.?|r\.?r\.?|ry\.?)$/i;
-  const words = String(name || "").replace(/[,.]/g, " ").split(/\s+/).filter(w => w && !skip.test(w));
-  let base = words.map(w => w[0].toUpperCase()).join("") || "RR"; if (base.length === 1) base = (words[0] || "RR").slice(0, 3).toUpperCase();
+  // "and" / "&" in the name becomes "&" in the code when that keeps it to 4 characters (Dylan, Nov 29: DT&I, W&N; but LEFC); AAR marks leave it out
+  const skip = /^(of|the|railroad|railway|rail|road|company|co\.?|inc\.?|corporation|corp\.?|ltd\.?|r\.?r\.?|ry\.?)$/i;
+  const toks = String(name || "").replace(/\bR\.\s?R\.?(?=\s|$)/gi, " ").replace(/[,.]/g, " ").replace(/&/g, " & ").split(/\s+/).filter(w => w && !skip.test(w)).map(w => /^(and|&)$/i.test(w) ? "&" : w);
+  const words = toks.filter(w => w !== "&");
+  let base = toks.map(w => w === "&" ? "&" : w[0].toUpperCase()).join("").replace(/&+/g, "&").replace(/^&|&$/g, "");
+  if (base.length > 4) base = base.replace(/&/g, "");   // longer than 4 characters: no "&" (Dylan, Nov 29: LEFC, but DT&I)
+  if (words.length < 2) base = (words[0] || "RR").slice(0, 3).toUpperCase();
   let ab = base, n = 2; while (S.railroads.some(x => x.abbrev.toLowerCase() === ab.toLowerCase())) ab = base + n++;
   return ab;
 }
 let frBlank = { pages: "", name: "", abbrev: "", rrType: "", geography: "", states: "", miles: "" }, frTimers = new Map();
 const frNew = [], frPend = new Map();   // frPend: sheet edits not saved yet, kept apart so a database refresh in between can't drop them   // railroads added on the sheet this visit: kept at the bottom, in the order typed, so the row you're on doesn't move
+// every railroad's pages in the open guide, typed from the Guide's index in one sheet (Dylan, Nov 21, 2026):
+// pages set Guide order, Home's next railroad and the page of each new or copied table. The nearest other guide's pages are shown alongside.
+async function renderPagesSheet(el, src, onDate) {
+  if (!src) { el.innerHTML = `<div class="card">Open a guide first.</div>`; return; }
+  const other = carrySource(); await loadRRPages(src.id); if (other) await loadRRPages(other.id);
+  const G = (sid, r) => rrGuide.get(`${sid}|${r.id}`) || {};
+  const q = (LS.get("pgFind", "") || "").toLowerCase(), all = LS.get("pgAll", false);
+  const nm = r => r.name || r.common || r.abbrev;
+  const rows = S.railroads.filter(r => all || G(src.id, r).pages || (other && G(other.id, r).pages) || (r.kind !== "freight" && rrActiveOn(r, onDate)))
+    .filter(r => !q || `${nm(r)} ${r.common || ""} ${r.abbrev}`.toLowerCase().includes(q))
+    .sort((a, b) => nm(a).replace(/^the\s+/i, "").localeCompare(nm(b).replace(/^the\s+/i, "")));
+  const n = S.railroads.filter(r => G(src.id, r).pages).length;
+  el.innerHTML = `
+    <div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><div class="row" style="gap:12px;align-items:baseline"><h2 style="margin:0">Railroads</h2>${rrViewSwitch()}</div><span class="small muted" id="pgSaved"></span></div></div>
+    <div class="card">
+      <h2 style="margin:0 0 4px">Pages in ${esc(src.name)}</h2>
+      <p class="small muted" style="margin:0 0 8px">Type each railroad's pages from the Guide's index ("140" or "140–143"); they save as you type, and Enter or Tab moves down. Alphabetical, like the index${other ? `; ${esc(other.name)}'s pages are alongside for reference` : ""}. A railroad missing from the list: tick “All railroads”, or add it on Records.</p>
+      <div class="row" style="gap:10px;margin-bottom:6px"><input id="pgFind" placeholder="Find a railroad" value="${esc(LS.get("pgFind", ""))}" autocomplete="off" style="width:16em"><label class="row small" style="gap:4px"><input type="checkbox" id="pgAll" ${all ? "checked" : ""}> All railroads (freight and inactive too)</label><span class="small muted">${n} with pages in this guide</span></div>
+      <div style="overflow:auto"><table class="sheet small" id="pgTable"><thead><tr><th>Railroad</th><th>Code</th><th>Pages here</th>${other ? `<th>In ${esc(other.name.replace(/^Official Guide,?\s*/i, ""))}</th>` : ""}</tr></thead><tbody>
+        ${rows.map(r => `<tr><td>${esc(nm(r))}${r.common && r.name && r.common !== r.name ? ` <span class="muted">(${esc(r.common)})</span>` : ""}</td><td>${esc(r.abbrev)}</td><td>${S.viewOnly ? esc(G(src.id, r).pages || "") : `<input data-pg="${esc(r.id)}" value="${esc(G(src.id, r).pages || "")}" autocomplete="off" style="width:7em">`}</td>${other ? `<td class="muted">${esc(G(other.id, r).pages || "")}</td>` : ""}</tr>`).join("")}
+      </tbody></table></div></div>`;
+  wireRRView(el);
+  $("pgFind").oninput = e => { LS.set("pgFind", e.target.value); clearTimeout(rrTimer); rrTimer = setTimeout(() => { renderRailroads().then(() => { const f = $("pgFind"); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }); }, 250); };
+  $("pgAll").onchange = e => { LS.set("pgAll", e.target.checked); renderRailroads(); };
+  if (S.viewOnly) return;
+  const timers = new Map();
+  el.querySelectorAll("[data-pg]").forEach(inp => {
+    inp.addEventListener("input", () => {
+      const id = inp.dataset.pg, key = `${src.id}|${id}`, body = { ...(rrGuide.get(key) || {}) };
+      if (inp.value.trim()) body.pages = inp.value.trim().replace(/\s*-\s*/g, "–"); else delete body.pages;
+      rrGuide.set(key, body); $("pgSaved").textContent = "Saving…"; clearTimeout(timers.get(id));
+      timers.set(id, setTimeout(async () => { try { await S.db.doc(`sources/${src.id}/rrpages/${id}`).set(rrGuide.get(key)); $("pgSaved").textContent = "Saved"; } catch { $("pgSaved").textContent = "Couldn't save"; } }, 500));
+    });
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); const all = [...el.querySelectorAll("[data-pg]")], i = all.indexOf(inp); (all[i + (e.shiftKey ? -1 : 1)] || inp).focus(); } });
+  });
+}
+// route miles as a sum (Dylan, Nov 22, 2026): a railroad's mileage in the Guide is often its main line plus branches and spurs.
+// The box takes "12.4+3.1+0.8" (added up on leaving it), and Σ opens a small window to list each line and its miles; the lines are kept (milesParts) so it reopens with them.
+const milesFmt = n => String(Math.round(n * 100) / 100);
+const milesVal = v => { const x = milesExpr(v); return x ? parseFloat(x.total) : (parseFloat(String(v || "").replace(/,/g, "")) || 0); };
+// route miles taken from the railroad's lines in this guide (milesFromLines), e.g. BAR Table 3's branches
+const linesMiles = g => milesFmt((g.lines || []).reduce((a, l) => a + milesVal(l.miles), 0));
+function milesExpr(v) {
+  const t = String(v || "").trim(); if (!/^[\d.\s+\-]+$/.test(t) || !/\d\s*[+\-]\s*[\d.]/.test(t)) return null;
+  const parts = t.match(/[+\-]?\s*[\d.]+/g) || []; let sum = 0;
+  for (const x of parts) { const n = parseFloat(x.replace(/\s/g, "")); if (!isFinite(n)) return null; sum += n; }
+  return { total: milesFmt(sum), parts: parts.map(x => ({ line: "", miles: x.replace(/[\s+]/g, "") })) };
+}
+function milesSumDialog(title, parts0, onDone) {
+  let parts = (parts0 && parts0.length ? parts0 : [{ line: "", miles: "" }]).map(p => ({ ...p }));
+  const val = v => { const x = milesExpr(v); return x ? parseFloat(x.total) : (parseFloat(v) || 0); };   // a row can be "168.6-148.9" (a branch counted in main-line mileposts)
+  const total = () => milesFmt(parts.reduce((a, p) => a + val(p.miles), 0));
+  dialog(`<h2>Route miles: ${esc(title)}</h2>
+    <p class="small muted" style="margin:0 0 6px">One line per main line, branch or spur, as the Guide lists them. These are the railroad's lines for this guide: they show on its guide tab in Records, and its route miles become their total. A branch whose first station isn't at 0 is usually counted from its junction: use its last figure. One counted in main-line mileposts can be typed as a subtraction (168.6-148.9). ＋ Add a line (or Tab or Enter past the last miles box) adds another; Enter on an empty last line uses the total.</p>
+    <table class="sheet small"><thead><tr><th>Line or branch</th><th>From</th><th>To</th><th>Miles</th><th></th></tr></thead><tbody id="msRows"></tbody></table>
+    <div class="row" style="gap:6px;margin-top:6px"><button class="small-btn" id="msAdd">＋ Add a line</button><span class="small muted">or Tab past the last miles box</span></div>
+    <p style="margin:8px 0 0"><b>Total: <span id="msTot"></span> miles</b></p>`, "Use total", () => { onDone(total(), parts.filter(p => String(p.miles).trim() || p.line.trim() || (p.from || "").trim() || (p.to || "").trim())); });
+  const draw = focus => {
+    $("msRows").innerHTML = parts.map((p, i) => `<tr><td><input data-msl="${i}" value="${esc(p.line)}" placeholder="e.g. Conneaut Branch" autocomplete="off" style="width:14em"></td><td><input data-msf="${i}" value="${esc(p.from || "")}" placeholder="From" autocomplete="off" style="width:9em"></td><td><input data-mst="${i}" value="${esc(p.to || "")}" placeholder="To" autocomplete="off" style="width:9em"></td><td><input data-msm="${i}" value="${esc(p.miles)}" inputmode="decimal" autocomplete="off" style="width:6em"></td><td class="rowbtns"><button class="ghost danger" tabindex="-1" data-msx="${i}" aria-label="Remove line">✕</button></td></tr>`).join("");
+    $("msTot").textContent = total();
+    $("msRows").querySelectorAll("[data-msl]").forEach(x => x.oninput = () => { parts[+x.dataset.msl].line = x.value; });
+    $("msRows").querySelectorAll("[data-msf]").forEach(x => x.oninput = () => { parts[+x.dataset.msf].from = x.value; });
+    $("msRows").querySelectorAll("[data-mst]").forEach(x => x.oninput = () => { parts[+x.dataset.mst].to = x.value; });
+    $("msRows").querySelectorAll("[data-msm]").forEach(x => {
+      x.oninput = () => { parts[+x.dataset.msm].miles = x.value.trim(); $("msTot").textContent = total(); };
+      x.onchange = () => { const e = milesExpr(x.value); if (e) { const i = +x.dataset.msm; if (!parts[i].line.trim()) parts[i].line = x.value.trim(); else if (!parts[i].line.includes("(")) parts[i].line += ` (${x.value.trim()})`; parts[i].miles = e.total; x.value = e.total; const l = $("msRows").querySelector(`[data-msl="${i}"]`); if (l) l.value = parts[i].line; } };
+      x.onkeydown = e => { const i0 = +x.dataset.msm;
+        if (e.key === "Tab" && !e.shiftKey && i0 === parts.length - 1 && x.value.trim()) { e.preventDefault(); parts.push({ line: "", miles: "" }); draw(["msl", i0 + 1]); return; }
+        if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); const i = +x.dataset.msm;
+        if (i === parts.length - 1) { if (!x.value.trim()) { $("dOk").click(); return; } parts.push({ line: "", miles: "" }); draw(["msm", i + 1]); } else $("msRows").querySelector(`[data-msm="${i + 1}"]`)?.focus(); };
+    });
+    $("msRows").querySelectorAll("[data-msx]").forEach(b => b.onclick = () => { parts.splice(+b.dataset.msx, 1); if (!parts.length) parts.push({ line: "", miles: "" }); draw(); });
+    if (focus) $("msRows").querySelector(`[data-${focus[0]}="${focus[1]}"]`)?.focus();
+  };
+  $("msAdd").onclick = () => { parts.push({ line: "", miles: "" }); draw(["msl", parts.length - 1]); };
+  draw(["msm", 0]);
+}
 async function renderFreightSheet(el, src0, onDate) {
   const src = src0; if (!src) { el.innerHTML = `<div class="card">Open a guide first.</div>`; return; }
   const G = r => rrGuide.get(`${src.id}|${r.id}`) || {};
   const pgOf = r => rrPageRange(src.id, r);
-  const rows0 = S.railroads.filter(r => rrFreightOn(r, onDate, src.id));
+  // railroads gone by the guide's date (O&W 1957, Rutland 1963) stay off, unless entered for this guide
+  const rows0 = S.railroads.filter(r => rrFreightOn(r, onDate, src.id) && (rrActiveOn(r, onDate) || G(r).freightOnly || G(r).pages || frNew.includes(r.id)));
   const rows = [...rows0.filter(r => !frNew.includes(r.id)).sort((a, b) => ((pgOf(a)?.[0] ?? 1e9) - (pgOf(b)?.[0] ?? 1e9)) || rrLabel(a).localeCompare(rrLabel(b))),
     ...frNew.map(id => rows0.find(r => r.id === id)).filter(Boolean)];
   const usedSet = new Set(); for (const t of S.tables) usedSet.add(t.rr); for (const id of new Set([...S.trains.keys(), ...S.work.keys()])) { const t = trainDoc(id); if (t) { usedSet.add(trRR(t)); for (const c of [...(t.throughFrom || []), ...(t.throughTo || [])]) if (c?.rr) usedSet.add(c.rr); } }
   const cell = (id, k, v, ph, w, ro) => ro ? `<span title="Used on tables or trains, so the code can't change">${esc(v || "")}</span>` : `<input data-fr="${esc(id)}" data-frk="${k}"${k === "rrType" ? ` list="rrTypeList"` : ""} value="${esc(v || "")}" placeholder="${esc(id ? "" : ph)}" autocomplete="off" style="width:${w}">`;
   const row = (r, x) => `<tr data-frrow="${esc(r ? r.id : "")}">
       <td>${cell(r ? r.id : "", "pages", x.pages, "Page", "5em")}</td><td>${cell(r ? r.id : "", "name", x.name, r ? "" : "Type a railroad to add it", "22em")}</td>
-      <td>${cell(r ? r.id : "", "abbrev", x.abbrev, r ? "" : "auto", "5.5em", r && usedSet.has(r.abbrev))}</td><td>${cell(r ? r.id : "", "rrType", x.rrType, "Terminal…", "8em")}</td><td>${cell(r ? r.id : "", "geography", x.geography, "e.g. Aberdeen–Star", "18em")}</td>
-      <td>${cell(r ? r.id : "", "states", x.states, "N.C.", "7em")}</td><td>${cell(r ? r.id : "", "miles", x.miles, "Mi.", "5em")}</td>
+      <td>${cell(r ? r.id : "", "abbrev", x.abbrev, r ? "" : "auto", "5.5em", r && usedSet.has(r.abbrev))}${r?.mark ? ` <span class="muted small" title="Reporting mark (another railroad has it as its code)">${esc(r.mark)}</span>` : ""}</td><td>${cell(r ? r.id : "", "rrType", x.rrType, "Terminal…", "8em")}</td><td>${cell(r ? r.id : "", "geography", x.geography, "e.g. Aberdeen–Star", "18em")}</td>
+      <td>${cell(r ? r.id : "", "states", x.states, "N.C.", "7em")}</td><td style="white-space:nowrap">${r && G(r).milesFromLines ? `<span title="The total of its lines (Σ to change them; they're on its guide tab too)">${esc(x.miles)} <span class="muted small">${(G(r).lines || []).length} line${(G(r).lines || []).length === 1 ? "" : "s"}</span></span>` : cell(r ? r.id : "", "miles", x.miles, "Mi.", "5em")}${r ? `<button class="ghost" tabindex="-1" data-frsum="${esc(r.id)}" title="Its lines: main line, branches, spurs${(G(r).lines || []).length ? ` (${G(r).lines.length} entered)` : ""}; route miles = their total" aria-label="Lines and route miles">Σ</button>` : ""}</td>
       <td class="rowbtns" style="white-space:nowrap">${r ? `<button class="ghost" tabindex="-1" data-fropen="${esc(r.id)}" title="Open its record" aria-label="Open its record">↗</button>${G(r).freightOnly ? `<button class="ghost danger" tabindex="-1" data-frdel="${esc(r.id)}" title="${usedSet.has(r.abbrev) ? "Take it off this sheet (the railroad stays)" : "Take it off this sheet; a railroad with nothing else entered is deleted (Undo brings it back)"}" aria-label="Remove">✕</button>` : ""}` : ""}</td></tr>`;
   const vals = r0 => { const r = { ...r0, ...(frPend.get(r0.id) || {}) }; return { pages: G(r).pages || "", name: r.name || r.common || "", abbrev: r.abbrev, rrType: r.rrType || "", geography: r.geography || "", states: r.states || "", miles: G(r).miles || "" }; };
   el.innerHTML = `
     <div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><div class="row" style="gap:12px;align-items:baseline"><h2 style="margin:0">Railroads</h2>${rrViewSwitch()}</div><span class="small muted" id="frSaved"></span></div></div>
     <div class="card">
       <h2 style="margin:0 0 4px">Freight-only railroads in ${esc(src.name)}</h2>
-      <p class="small muted" style="margin:0 0 8px">One row per railroad the Guide lists with no passenger trains. Type in the last row to add one; changes save as you type. Enter moves down a row, and a new row starts on the page of the one above. Name, place and states go on the railroad's record; miles and pages are this guide's. Railroads whose passenger service ended before ${esc(src.dateText || onDate || "this guide")} show here too.</p>
+      <p class="small muted" style="margin:0 0 8px">One row per railroad the Guide lists with no passenger trains. Route miles can be typed as a sum (12.4+3.1), or use Σ to list the main line and each branch: those become its lines on its guide tab, and its route miles their total. Type in the last row to add one; changes save as you type. Enter moves down a row, and a new row starts on the page of the one above. Name, place and states go on the railroad's record; miles and pages are this guide's. Railroads whose passenger service ended before ${esc(src.dateText || onDate || "this guide")} show here too, unless they were gone by then.</p>
       ${S.viewOnly ? `<table class="sheet small"><thead><tr><th>Pages</th><th>Railroad</th><th>Code</th><th>Type</th><th>Where it runs</th><th>States</th><th>Miles</th></tr></thead><tbody>${rows.map(r => { const x = vals(r); return `<tr><td>${esc(x.pages)}</td><td>${esc(x.name)}</td><td>${esc(x.abbrev)}</td><td>${esc(x.rrType)}</td><td>${esc(x.geography)}</td><td>${esc(x.states)}</td><td>${esc(x.miles)}</td></tr>`; }).join("") || `<tr><td colspan="7" class="muted">None listed yet.</td></tr>`}</tbody></table>` : `
       <div style="overflow:auto"><table class="sheet small" id="frTable"><thead><tr><th>Pages</th><th>Railroad (as printed)</th><th title="The code used on tables; made from the name if left blank">Code</th><th title="Terminal, Switching, Freight... pick one or type your own; commas for more than one">Type</th><th>Where it runs</th><th>States</th><th>Route miles</th><th></th></tr></thead>
         <tbody>${rows.map(r => row(r, vals(r))).join("")}${row(null, { ...frBlank, pages: frBlank.pages || (rows.length ? G(rows[rows.length - 1]).pages || "" : "") })}</tbody></table></div>
@@ -4014,18 +4398,20 @@ async function renderFreightSheet(el, src0, onDate) {
     const same = S.railroads.find(x => [x.name, x.common, ...(x.otherNames || "").split(/\n/)].some(n => n && n.trim().toLowerCase() === name.toLowerCase()));
     if (same) {   // already a railroad: put it on this guide's sheet
       const key = `${src.id}|${same.id}`; const g = { ...(rrGuide.get(key) || {}), freightOnly: true };
-      if (frBlank.pages) g.pages = frBlank.pages; if (frBlank.miles) g.miles = frBlank.miles;
+      if (frBlank.pages) g.pages = frBlank.pages; if (frBlank.miles) g.miles = frBlank.miles; if (frBlank.milesParts?.length) { g.lines = frBlank.milesParts.map(p => ({ name: p.line || "", miles: p.miles, from: "", to: "" })); g.milesFromLines = true; }
       remember(`sources/${src.id}/rrpages/${same.id}`, rrGuide.get(key) || null); rrGuide.set(key, g);
       for (const k of ["rrType", "geography", "states"]) if (frBlank[k] && !same[k]) same[k] = frBlank[k];
       saveOne(same, true); notice(`${esc(rrLabel(same))} was already a railroad (${esc(same.abbrev)}); it's on the sheet now.`);
       frNew.splice(frNew.indexOf(same.id) >>> 0, frNew.includes(same.id) ? 1 : 0); frNew.push(same.id);
       frBlank = { pages: frBlank.pages, name: "", abbrev: "", rrType: "", geography: "", states: "", miles: "" }; redraw(thenKey ? same.id : "", thenKey || "name"); return;
     }
-    let ab = frBlank.abbrev.trim() || rrCodeFor(name);
-    if (S.railroads.some(x => x.abbrev.toLowerCase() === ab.toLowerCase())) { msg(`The code ${ab} is already used; give it another.`); focusCell("", "abbrev"); return; }
+    let ab = frBlank.abbrev.trim() || rrCodeFor(name), mark = "";
+    // a reporting mark another railroad already has (marks were reused over the years): keep it as this railroad's mark, with its own Desk code
+    const taken = c => S.railroads.some(x => x.abbrev.toLowerCase() === c.toLowerCase());
+    if (taken(ab)) { const other = S.railroads.find(x => x.abbrev.toLowerCase() === ab.toLowerCase()); mark = ab; let n = 2; while (taken(ab + n)) n++; ab = ab + n; notice(`${mark} is also ${rrLabel(other)}'s code, so this one is ${ab} in the Desk, with reporting mark ${mark}.`); }
     let id = ab.replace(/[^A-Za-z0-9]/g, "") || uid(); if (S.railroads.some(x => x.id === id)) id += "-" + uid().slice(0, 4);
-    const body = { abbrev: ab, name, ...(frBlank.rrType ? { rrType: frBlank.rrType } : {}), ...(frBlank.geography ? { geography: frBlank.geography } : {}), ...(frBlank.states ? { states: frBlank.states } : {}) };
-    const g = { freightOnly: true, ...(frBlank.pages ? { pages: frBlank.pages } : {}), ...(frBlank.miles ? { miles: frBlank.miles } : {}) };
+    const body = { abbrev: ab, name, ...(mark ? { mark } : {}), ...(frBlank.rrType ? { rrType: frBlank.rrType } : {}), ...(frBlank.geography ? { geography: frBlank.geography } : {}), ...(frBlank.states ? { states: frBlank.states } : {}) };
+    const g = { freightOnly: true, ...(frBlank.pages ? { pages: frBlank.pages } : {}), ...(frBlank.miles ? { miles: frBlank.miles } : {}), ...(frBlank.milesParts?.length ? { lines: frBlank.milesParts.map(p => ({ name: p.line || "", miles: p.miles, from: "", to: "" })), milesFromLines: true } : {}) };
     remember(`railroads/${id}`, null); remember(`sources/${src.id}/rrpages/${id}`, null);
     // shown at once (so typing carries on into its next box); saved behind
     rrGuide.set(`${src.id}|${id}`, g); if (!S.railroads.some(x => x.id === id)) S.railroads.push({ ...body, id }); frNew.push(id);
@@ -4048,8 +4434,10 @@ async function renderFreightSheet(el, src0, onDate) {
     });
     if (k === "abbrev" && id) inp.addEventListener("change", () => {
       const r = S.railroads.find(x => x.id === id), v = inp.value.trim(); if (!r || !v || v === r.abbrev) return;
-      if (S.railroads.some(x => x.id !== id && x.abbrev.toLowerCase() === v.toLowerCase())) { msg(`Another railroad already uses ${v}.`); inp.value = r.abbrev; return; }
-      remember(`railroads/${id}`, { ...r }); r.abbrev = v; frPend.set(id, { ...(frPend.get(id) || {}), abbrev: v }); S.rrByAbbrev = new Map(S.railroads.map(x => [x.abbrev, x])); saveOne(r, true);
+      let code = v, mark = r.mark || "";
+      if (S.railroads.some(x => x.id !== id && x.abbrev.toLowerCase() === v.toLowerCase())) { let n = 2; while (S.railroads.some(x => x.id !== id && x.abbrev.toLowerCase() === (v + n).toLowerCase())) n++; code = v + n; mark = v; msg(`${v} is also another railroad's code, so this one is ${code} in the Desk, with reporting mark ${v}.`); }
+      else if (mark && mark.toLowerCase() !== v.toLowerCase()) mark = "";
+      remember(`railroads/${id}`, { ...r }); r.abbrev = code; if (mark) r.mark = mark; else delete r.mark; inp.value = code; frPend.set(id, { ...(frPend.get(id) || {}), abbrev: code, ...(mark ? { mark } : {}) }); S.rrByAbbrev = new Map(S.railroads.map(x => [x.abbrev, x])); saveOne(r, true);
     });
     if (!id && k === "name") inp.addEventListener("keydown", e => { if (e.key === "Tab" && !e.shiftKey && frBlank.name.trim()) { e.preventDefault(); create("abbrev"); } });
     if (!id && k === "name") inp.addEventListener("blur", () => setTimeout(() => { if (frBlank.name.trim() && !el.querySelector('tr[data-frrow=""]')?.contains(document.activeElement)) create(null); }, 0));
@@ -4060,10 +4448,43 @@ async function renderFreightSheet(el, src0, onDate) {
       trs[i + 1]?.querySelector(`[data-frk="${k}"]`)?.focus();
     });
   });
+  // miles: "12.4+3.1" adds up on leaving the box; a plain number typed over a sum drops the lines kept for it
+  // the Σ lines are the railroad's lines for this guide (its guide tab in Records), and its route miles their total (Dylan, Nov 22)
+  const setMiles = (id, total, parts) => {
+    if (!id) { frBlank.miles = total; frBlank.milesParts = parts; return; }
+    const r = S.railroads.find(x => x.id === id); if (!r) return; const key = `${src.id}|${id}`;
+    remember(`sources/${src.id}/rrpages/${id}`, rrGuide.get(key) || null);
+    const g = { ...(rrGuide.get(key) || {}) }; delete g.milesParts;
+    if (parts?.length) {
+      const old = g.lines || [];
+      g.lines = parts.map(p => { const l = { ...(p._i != null && old[p._i] ? old[p._i] : {}), name: (p.line || "").trim(), from: (p.from || "").trim(), to: (p.to || "").trim(), miles: String(p.miles || "").trim() }; return l; });
+      g.milesFromLines = true; g.miles = linesMiles(g);
+    } else { g.miles = total; delete g.milesFromLines; }
+    rrGuide.set(key, g); saveOne(r, true);
+  };
+  el.querySelectorAll('[data-frk="miles"]').forEach(inp => inp.addEventListener("change", () => {
+    const id = inp.dataset.fr, x = milesExpr(inp.value);
+    if (x) { inp.value = x.total; const has = id && (rrGuide.get(`${src.id}|${id}`)?.lines || []).length;
+      if (has) { setMiles(id, x.total, null); msg(`Route miles ${x.total}. It already has lines: Σ to change them.`); }
+      else { setMiles(id, x.total, x.parts); msg(`Route miles ${x.total}: ${x.parts.length} lines added (${x.parts.map(p => p.miles).join(" + ")}); Σ to name them.`); if (id) setTimeout(() => { renderFreightSheet(el, src0, onDate); }, 0); } }
+    else if (!id) frBlank.milesParts = null;
+  }));
+  el.querySelectorAll("[data-frsum]").forEach(b => b.onclick = () => {
+    const id = b.dataset.frsum, r = id && S.railroads.find(x => x.id === id);
+    const g0 = id ? rrGuide.get(`${src.id}|${id}`) || {} : {};
+    const parts = (g0.lines || []).length ? g0.lines.map((l, i) => ({ line: l.name || "", from: l.from || "", to: l.to || "", miles: l.miles || "", _i: i }))
+      : (id ? g0.milesParts : frBlank.milesParts);
+    const cur = (id ? g0.miles : frBlank.miles) || "";
+    milesSumDialog(r ? rrLabel(r) : (frBlank.name.trim() || "new railroad"), parts?.length ? parts : (cur ? [{ line: "", miles: cur }] : null), (total, ps) => {
+      setMiles(id, total, ps);
+      if (id) { const f = el.querySelector(`[data-fr="${CSS.escape(id)}"][data-frk="miles"]`); if (f) f.value = total; }
+      setTimeout(() => { if (id) { renderFreightSheet(el, src0, onDate); focusCell(id, "miles"); } else { const f = el.querySelector('[data-fr=""][data-frk="miles"]'); if (f) { f.value = total; f.focus(); } } }, 0);
+    });
+  });
   el.querySelectorAll("[data-fropen]").forEach(b => b.onclick = () => { rrSel = b.dataset.fropen; LS.set("rrSel", rrSel); LS.set("rrView", "list"); LS.set("rrTab", "g:" + src.id); renderRailroads(); });
   el.querySelectorAll("[data-frdel]").forEach(b => b.onclick = async () => {
     const r = S.railroads.find(x => x.id === b.dataset.frdel); if (!r) return; const key = `${src.id}|${r.id}`; const g = { ...(rrGuide.get(key) || {}) };
-    const bare = !usedSet.has(r.abbrev) && Object.keys(r).every(k => ["id", "abbrev", "name", "rrType", "geography", "states"].includes(k)) && Object.keys(g).every(k => ["freightOnly", "pages", "miles"].includes(k));
+    const bare = !usedSet.has(r.abbrev) && Object.keys(r).every(k => ["id", "abbrev", "name", "rrType", "geography", "states"].includes(k)) && Object.keys(g).every(k => ["freightOnly", "pages", "miles", "milesParts", "lines", "milesFromLines"].includes(k));
     remember(`railroads/${r.id}`, { ...r }); remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null);
     try {
       if (bare) { await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).delete(); await S.db.doc(`railroads/${r.id}`).delete(); rrGuide.delete(key); S.railroads = S.railroads.filter(x => x.id !== r.id); notice(`${esc(rrLabel(r))} deleted. Undo brings it back.`); }
@@ -4071,6 +4492,19 @@ async function renderFreightSheet(el, src0, onDate) {
     } catch { msg("Couldn't save that."); }
     renderRailroads();
   });
+}
+function rrOwnersHTML(r, onDate) {
+  const os = r.owners || [], others = S.railroads.filter(x => x.id !== r.id).sort((a, b) => rrLabel(a).localeCompare(rrLabel(b)));
+  const nm = id => { const x = S.railroads.find(q => q.id === id); return x ? rrLabel(x) : "(railroad removed)"; };
+  const subs = S.railroads.filter(x => x.id !== r.id && (x.owners || []).some(o => o.rr === r.id)).sort((a, b) => rrLabel(a).localeCompare(rrLabel(b)));
+  const subLine = x => `<li><button class="linkish" data-rr="${esc(x.id)}">${esc(rrLabel(x))}</button>${(x.owners || []).filter(o => o.rr === r.id).map(o => { const co = (x.owners || []).filter(q => q.rr !== r.id && q.rr && (!o.from || !q.to || (rrDate(q.to, true) || "") >= (rrDate(o.from, false) || "")) && (!o.to || !q.from || (rrDate(q.from, false) || "") <= (rrDate(o.to, true) || ""))); return `<span class="small muted"> ${[ownSpan(o), co.length ? "jointly with " + co.map(q => nm(q.rr)).join(" and ") : "", o.note].filter(Boolean).map(esc).join(" · ")}</span>`; }).join("")}${onDate && !rrOwnersOn(x, onDate).some(o => o.rr === r.id) ? `<span class="small muted"> (not on this guide's date)</span>` : ""}</li>`;
+  const cell = (i, k, v, ph, w) => `<input data-ow="${i}" data-ok="${k}" value="${esc(v || "")}" placeholder="${esc(ph)}" autocomplete="off" style="width:${w}">`;
+  return `<h2 style="margin-top:16px">Ownership</h2>
+    <p class="small muted" style="margin:0 0 6px">The railroads that owned or controlled it, with dates. Jointly owned: one row for each owner (PRSL: PRR and Reading to 1968, then Penn Central and Reading). It's listed as a subsidiary on each owner's page, and on the guide tabs for the guide's date.</p>
+    ${S.viewOnly ? (os.length ? `<ul class="attn">${os.map(o => `<li>${esc(nm(o.rr))}${[ownSpan(o), o.note].filter(Boolean).map(t => ` <span class="small muted">${esc(t)}</span>`).join("")}</li>`).join("")}</ul>` : `<p class="small muted">No owner entered.</p>`) : `
+    ${os.length ? `<table class="sheet small rrown"><thead><tr><th>Owned or controlled by</th><th>From</th><th>To</th><th>Note</th><th></th></tr></thead><tbody>${os.map((o, i) => `<tr${onDate && o.rr && ownCovers(o, onDate) ? ' style="background:var(--accent-soft)" title="In effect on this guide\'s date"' : ""}><td><select data-ow="${i}" data-ok="rr" aria-label="Owner"><option value="">Pick a railroad…</option>${others.map(x => `<option value="${esc(x.id)}" ${x.id === o.rr ? "selected" : ""}>${esc(rrLabel(x))} (${esc(x.abbrev)})</option>`).join("")}</select></td><td>${cell(i, "from", o.from, "e.g. 1887", "7em")}</td><td>${cell(i, "to", o.to, "e.g. 1968", "7em")}</td><td>${cell(i, "note", o.note, "e.g. leased; half interest", "14em")}</td><td class="rowbtns"><button class="ghost danger" data-owdel="${i}" aria-label="Remove this owner">✕</button></td></tr>`).join("")}</tbody></table>` : ""}
+    <button class="small-btn" id="owAdd" style="margin-top:6px">＋ Add an owner</button>`}
+    ${subs.length ? `<h3 style="margin:12px 0 4px">Its subsidiaries</h3><ul class="attn">${subs.map(subLine).join("")}</ul>` : ""}`;
 }
 // one railroad (one short name) can carry several formal names over time, e.g. the D&H's canal company, the D&H Company, Railroad Corporation and Railway
 function rrPeriodsHTML(r, onDate) {
@@ -4084,7 +4518,125 @@ function rrPeriodsHTML(r, onDate) {
     <button class="small-btn" id="pdAdd" style="margin-top:6px">＋ Add a formal name</button>`}`;
 }
 
+// ---------- carrying a railroad's tables over from the nearest other guide (Dylan, Nov 21, 2026) ----------
+// Guides a few months apart print mostly the same tables. A table and its trains are copied with the same ids, so trains
+// that run across several tables come together again as each table is copied, and links, columns and rows still match.
+// "Same table": copied as printed (check it against the book). "Start from it": copied with its date cleared, to update.
+const carryCache = new Map();   // source id -> { tables, trains } (null while loading)
+const isoDays = s => Date.parse((s || "").slice(0, 10) + "T00:00:00Z") / 864e5;
+function carrySource() {
+  const cur = curSource(); if (!cur?.date) return null;
+  return S.sources.filter(s => s.id !== cur.id && s.date && (s.kind || "guide") === (cur.kind || "guide")).sort((a, b) => Math.abs(isoDays(a.date) - isoDays(cur.date)) - Math.abs(isoDays(b.date) - isoDays(cur.date)))[0] || null;
+}
+function carryData(src) {
+  if (!carryCache.has(src.id)) {
+    carryCache.set(src.id, null);
+    Promise.all([S.db.collection(`sources/${src.id}/tables`).get(), S.db.collection(`sources/${src.id}/trains`).get()])
+      .then(([tq, rq]) => carryCache.set(src.id, { tables: tq.docs.map(d => ({ id: d.id, ...d.data() })), trains: rq.docs.map(d => ({ id: d.id, ...d.data() })) }))
+      .catch(() => carryCache.set(src.id, { tables: [], trains: [], err: true }))
+      .finally(() => { if (S.page === "railroads") renderRailroads(); });
+  }
+  return carryCache.get(src.id);
+}
+// a table the other guide dates on or before this guide's date was already in force when this guide was printed
+const carryLikelySame = (t, cur, src) => src.date > cur.date && !!t.tableDate && t.tableDate.slice(0, 10) <= cur.date.slice(0, 10);
+function carryHTML(r) {
+  const cur = curSource(), src = carrySource(); if (S.viewOnly || !src) return "";
+  const d = carryData(src);
+  if (!d) return `<p class="small muted">Looking for ${esc(rrLabel(r))}'s tables in ${esc(src.name)}…</p>`;
+  const theirs = d.tables.filter(t => t.rr === r.abbrev).sort(guideOrder); if (!theirs.length) return "";
+  const nTr = t => d.trains.filter(x => x.tables?.[t.id] && !x.copyOf).length;
+  const here = t => S.tables.find(x => x.id === t.id);
+  const todo = theirs.filter(t => !here(t)), likely = todo.filter(t => carryLikelySame(t, cur, src));
+  const short = src.name.replace(/^Official Guide,?\s*/i, "");
+  return `<details class="card" style="margin:8px 0" ${todo.length ? "open" : ""}><summary><b>Copy tables from ${esc(src.name)}</b> <span class="small muted">${theirs.length - todo.length} of ${theirs.length} copied</span></summary>
+    <p class="small muted" style="margin:6px 0">For each table in the book: if it's the same as in ${esc(short)}, copy it as it is and check it against the page; if it changed, start from ${esc(short)}'s and correct it. A table dated on or before ${esc(cur.dateText || cur.date)} in ${esc(short)} was probably already in force (marked “likely the same”). Copied tables take the first page of the railroad's pages here; set each one's page as you go.</p>
+    <table class="sheet small"><thead><tr><th>Table</th><th>Date in ${esc(short)}</th><th>Trains</th><th></th></tr></thead><tbody>${theirs.map(t => { const h = here(t); return `<tr><td>${esc(tlab(t))}${t.page ? ` <span class="muted">p. ${esc(t.page)}</span>` : ""}</td><td>${esc(t.tableDateText || t.tableDate || "no date")}${carryLikelySame(t, cur, src) ? ` <span class="pill">likely the same</span>` : ""}</td><td>${nTr(t)}</td>
+      <td style="white-space:nowrap">${h ? `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: S.sourceId, table: h.id, train: "", mode: "grid" }))}'>${h.carriedFrom?.mode === "start" ? "Started from it: open to update" : "Copied: open to check"}</button>` : `<button class="small-btn" data-carry="${esc(t.id)}" data-cm="same" title="The table is the same in this guide: copy it and its trains as they are">Same table</button> <button class="small-btn" data-carry="${esc(t.id)}" data-cm="start" title="The table changed: copy it and its trains as a starting point, with its date cleared">Start from it</button>`}</td></tr>`; }).join("")}</tbody></table>
+    <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${likely.length > 1 ? `<button class="small-btn" id="carryLikely">Copy the ${likely.length} “likely the same” tables</button>` : ""}<button class="small-btn" id="carrySec" title="Offices, route miles, equipment, notes and lines from ${esc(short)}; what you've typed here stays, and pages aren't copied">Copy the railroad's section details from ${esc(short)}</button></div></details>`;
+}
+async function carryTable(src, t, mode, page) {
+  if (S.tables.some(x => x.id === t.id)) return 0;
+  const d = carryCache.get(src.id); if (!d) return 0;
+  const { id: _i, ...tb } = structuredClone(t);
+  delete tb.status; delete tb.page; delete tb.updatedAt; delete tb.followUp;
+  if (mode === "start") for (const k of ["tableDate", "tableDatePrecision", "tableDateText"]) delete tb[k];
+  const r = S.railroads.find(x => x.abbrev === t.rr), pr = r && rrPageRange(S.sourceId, r);
+  if (String(page || "").trim()) tb.page = String(page).trim(); else if (pr) tb.page = String(pr[0]);
+  tb.carriedFrom = { source: src.id, mode }; tb.createdAt = new Date().toISOString();
+  await S.db.doc(`${tablesPath()}/${t.id}`).set(tb);
+  const ids = [];
+  for (const o of d.trains) {
+    const e = o.tables?.[t.id]; if (!e) continue;
+    const stops = (o.stops || []).filter(s => s.tableId === t.id).map(s => structuredClone(s));
+    const entry = { ...structuredClone(e), status: mode === "same" ? "added" : "adding" };
+    const have = trainDoc(o.id);
+    if (have && !have._deleted) { const w = edit(o.id); w.tables = { ...(w.tables || {}), [t.id]: entry }; w.stops = [...(w.stops || []).filter(s => s.tableId !== t.id), ...stops]; }
+    else {
+      const others = Object.keys(o.tables || {}).filter(k => k !== t.id);
+      const ki = Object.fromEntries(Object.entries(o.knownIssues || {}).filter(([k]) => !others.some(x => k.includes(x))));
+      const { tables: _t, stops: _s, progress: _p, updatedAt: _u, knownIssues: _k, id: _d, ...rest } = structuredClone(o);
+      remember(`${trainsPath()}/${o.id}`, null);
+      S.work.set(o.id, { ...rest, id: o.id, createdAt: new Date().toISOString(), carriedFrom: src.id, tables: { [t.id]: entry }, stops, ...(Object.keys(ki).length ? { knownIssues: ki } : {}) });
+      edit(o.id);
+    }
+    ids.push(o.id);
+  }
+  await flushMany(ids);
+  return ids.length;
+}
+async function carrySection(src, r) {
+  const doc = await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).get().catch(() => null);
+  if (!doc?.exists) { notice(`${rrLabel(r)} has no section details in ${src.name}.`); return; }
+  const { pages: _p, ...theirs } = doc.data(), key = `${S.sourceId}|${r.id}`;
+  const mine = Object.fromEntries(Object.entries(rrGuide.get(key) || {}).filter(([, v]) => Array.isArray(v) ? v.length : typeof v === "boolean" ? v : String(v || "").trim()));
+  const body = { ...structuredClone(theirs), ...mine };
+  if (body.freightOnly || rrFreightOn(r, curSource()?.date || "", S.sourceId)) delete body.noTimes;
+  await S.db.doc(`sources/${S.sourceId}/rrpages/${r.id}`).set(body); rrGuide.set(key, body);
+  notice(`Copied ${rrLabel(r)}'s section details from ${src.name}.`); renderRailroads();
+}
+function wireCarry(r) {
+  const el = $("rrPage"), src = carrySource(); if (!el || !src) return;
+  const run = async (ts, mode, btn, pages) => {
+    if (btn) btn.disabled = true; let n = 0, k = 0;
+    for (const t of ts) { notice(`Copying ${tlab(t)}${ts.length > 1 ? ` (${++k} of ${ts.length})` : ""}…`); n += await carryTable(src, t, mode, pages?.[t.id]); }
+    notice(`Copied ${ts.length} table${ts.length === 1 ? "" : "s"} and ${n} train column${n === 1 ? "" : "s"} from ${src.name}.`); renderRailroads();
+  };
+  // the page always changes from one guide to the next (Dylan, Nov 27): ask for each table's page in this guide before copying
+  const go = (ts, mode, btn) => {
+    const pr = rrPageRange(S.sourceId, r), range = pr ? `${pr[0]}${pr[1] !== pr[0] ? "–" + pr[1] : ""}` : "";
+    const short = src.name.replace(/^Official Guide,?\s*/i, ""), here = curSource()?.name || "this guide";
+    dialog(`<h2>${mode === "same" ? "Copy" : "Start from"} ${ts.length === 1 ? esc(tlab(ts[0])) : ts.length + " tables"}</h2>
+      <p class="small muted" style="margin:0 0 8px">Page${ts.length === 1 ? "" : "s"} in ${esc(here)}${range ? ` (${esc(rrLabel(r))}'s section: pp. ${esc(range)})` : ""}. Left blank, a table takes the section's first page.</p>
+      <table class="sheet small"><thead><tr><th>Table</th><th>Page in ${esc(short)}</th><th>Page here</th></tr></thead><tbody>${ts.map(t => `<tr><td>${esc(tlab(t))}</td><td>${esc(t.page || "")}</td><td><input data-cpage="${esc(t.id)}" inputmode="numeric" autocomplete="off" style="width:6em" placeholder="${esc(pr ? String(pr[0]) : "")}"></td></tr>`).join("")}</tbody></table>
+      <p class="small" id="cpWarn" style="margin:6px 0 0;color:var(--warn, #a15c00)"></p>`, mode === "same" ? "Copy" : "Start from it", async () => {
+      const pages = {}; document.querySelectorAll("[data-cpage]").forEach(i => { if (i.value.trim()) pages[i.dataset.cpage] = i.value.trim(); });
+      const out = pr ? Object.entries(pages).filter(([, v]) => { const m = String(v).match(/\d+/); return m && (+m[0] < pr[0] || +m[0] > pr[1]); }) : [];
+      if (out.length && !document.getElementById("cpWarn").dataset.ok) { const w = document.getElementById("cpWarn"); w.dataset.ok = "1"; w.textContent = `${out.map(([id, v]) => `p. ${v}`).join(", ")} ${out.length === 1 ? "is" : "are"} outside the section's pages (${range}). Press ${mode === "same" ? "Copy" : "Start from it"} again to use ${out.length === 1 ? "it" : "them"} anyway.`; return ""; }
+      setTimeout(() => run(ts, mode, btn, pages), 0);
+    });
+    const ins = [...document.querySelectorAll("[data-cpage]")];
+    ins.forEach((i, j) => i.addEventListener("keydown", e => { if (e.key !== "Enter") return; e.preventDefault(); if (ins[j + 1]) ins[j + 1].focus(); else $("dOk")?.click(); }));
+  };
+  el.querySelectorAll("[data-carry]").forEach(b => b.onclick = () => { const t = carryCache.get(src.id)?.tables.find(x => x.id === b.dataset.carry); if (t) go([t], b.dataset.cm, b); });
+  if ($("carryLikely")) $("carryLikely").onclick = e => { const cur = curSource(), d = carryCache.get(src.id); go(d.tables.filter(t => t.rr === r.abbrev && !S.tables.some(x => x.id === t.id) && carryLikelySame(t, cur, src)).sort(guideOrder), "same", e.target); };
+  if ($("carrySec")) $("carrySec").onclick = () => carrySection(src, r);
+}
+
 // the railroad in the guide open now: its general pages (stored per guide) and every train's consist in one list
+// guide tab navigation (Dylan, Nov 22): previous/next railroad in Guide order (skipping freight-only ones when Records hides them), and this railroad's timetables in this guide
+function rrGuideNav(r, src) {
+  const hideFr = LS.get("rrHideFreight", false);
+  const list = S.railroads.filter(x => rrPageRange(src.id, x) && (x.id === r.id || !hideFr || !rrFreightOn(x, src.date || "", src.id)))
+    .sort((a, b) => rrPageRange(src.id, a)[0] - rrPageRange(src.id, b)[0] || rrLabel(a).localeCompare(rrLabel(b)));
+  const i = list.findIndex(x => x.id === r.id), prev = i > 0 ? list[i - 1] : null, next = i >= 0 ? list[i + 1] : null;
+  const pg = x => { const p = rrPageRange(src.id, x); return p ? `p. ${p[0]}${p[1] !== p[0] ? "–" + p[1] : ""}` : ""; };
+  const tbls = S.tables.filter(t => t.rr === r.abbrev).sort(guideOrder);
+  const nav = i < 0 ? `<span class="small muted">No pages entered for this guide, so it has no place in Guide order yet.</span>`
+    : `${prev ? `<button class="small-btn" data-rrnav="${esc(prev.id)}" title="${esc(pg(prev))}">← ${esc(rrLabel(prev))}</button>` : ""}<span class="small muted">${esc(pg(r))}${hideFr ? " · skipping freight only" : ""}</span>${next ? `<button class="small-btn primary" data-rrnav="${esc(next.id)}" title="${esc(pg(next))}">Next in the Guide: ${esc(rrLabel(next))} →</button>` : `<span class="small muted">last in the Guide</span>`}`;
+  return `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 6px">${nav}</div>
+    ${tbls.length ? `<div class="row small" style="gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px"><b>Timetables:</b>${tbls.map(t => `<button class="small-btn" data-gotbl='${esc(JSON.stringify({ source: src.id, table: t.id, train: "", mode: "grid" }))}' title="Open ${esc(tlab(t))}${t.page ? ", p. " + esc(t.page) : ""}">${t.status === "done" ? "✓ " : ""}${esc(tlab(t))}${t.page ? ` <span class="muted">p. ${esc(t.page)}</span>` : ""}</button>`).join("")}</div>` : ""}`;
+}
 function rrGuideHTML(r) {
   const src = S.sources.find(x => x.id === S.sourceId); if (!src) return "";
   const key = `${src.id}|${r.id}`;
@@ -4093,15 +4645,32 @@ function rrGuideHTML(r) {
   const trs = [...new Set([...S.trains.keys(), ...S.work.keys()])].map(trainDoc).filter(t => t && !t._deleted && !t.copyOf && !t.setupOf && trRR(t) === r.abbrev).sort((a, b) => Core.trainNoSort(a.trainNo, b.trainNo));
   const eqLine = e => [e.type, e.desc].filter(Boolean).join(" — ") + (e.from || e.to ? ` (${[e.from, e.to].filter(Boolean).map(stName).join("–")})` : "") + (e.days ? ` [${e.days}]` : "");
   const firstTable = t => Object.keys(t.tables || {}).find(k => tableById(k)) || "";
+  const owns = rrOwnersOn(r, src.date), subs = rrSubsOf(r, src.date);
+  const rrBtn = id => { const x = S.railroads.find(q => q.id === id); return x ? `<button class="linkish" data-rrnav="${esc(x.id)}">${esc(rrLabel(x))}</button>` : ""; };
   return `<h2 style="margin-top:8px">${esc(rrNameOn(r, src.date) || rrLabel(r))} in ${esc(src.name)}</h2>
+    ${owns.length || subs.length ? `<p class="small" style="margin:0 0 6px">${owns.length ? `Owned or controlled by ${owns.map(o => rrBtn(o.rr)).join(" and ")}${owns.length > 1 ? " jointly" : ""}. ` : ""}${subs.length ? `Subsidiaries: ${subs.map(x => rrBtn(x.id)).join(", ")}.` : ""}</p>` : ""}
+    ${rrGuideNav(r, src)}
+    ${carryHTML(r)}
     ${g === null ? `<p class="small muted">Loading…</p>` : S.viewOnly ? `<dl class="rrview">${RRG_FIELDS.filter(([k]) => g[k]).map(([k, label]) => `<dt>${esc(label)}</dt><dd style="white-space:pre-line">${esc(g[k])}</dd>`).join("") || `<dd class="muted">Nothing entered for this guide yet.</dd>`}</dl>`
-      : `<div class="fields">${RRG_FIELDS.map(([k, label, ph, rows]) => `<label class="f" style="grid-column:${rows > 1 ? "1/-1" : "auto"}"><span>${esc(label)}</span>${rows > 1 ? `<textarea data-rrg="${k}" rows="${rows}" placeholder="${esc(ph)}">${esc(g[k] || "")}</textarea>` : `<input data-rrg="${k}" value="${esc(g[k] || "")}" placeholder="${esc(ph)}" autocomplete="off">`}</label>`).join("")}</div>`}
+      : `<div class="fields">${RRG_FIELDS.map(([k, label, ph, rows]) => `<label class="f" style="grid-column:${rows > 1 ? "1/-1" : "auto"}"><span>${esc(label)}</span>${rows > 1 ? `<textarea data-rrg="${k}" rows="${rows}" placeholder="${esc(ph)}">${esc(g[k] || "")}</textarea>` : k === "miles" && g.milesFromLines ? `<input value="${esc(g.miles || "")}" readonly title="The sum of the lines below (untick “Route miles = the sum of the lines” to type it)" style="background:var(--accent-soft)">` : `<input data-rrg="${k}" value="${esc(g[k] || "")}" placeholder="${esc(ph)}" autocomplete="off">`}</label>`).join("")}</div>`}
     ${g === null || S.viewOnly ? "" : `<label class="row small" style="gap:6px;margin:8px 0 0"><input type="checkbox" id="rrNoTimes" ${g.noTimes ? "checked" : ""}> Has passenger service, but prints no timetables in this guide <span class="muted">(its trains won't show as waiting to be entered)</span></label>
       <label class="row small" style="gap:6px;margin:4px 0 0"><input type="checkbox" id="rrFrOnly" ${g.freightOnly ? "checked" : ""}> Freight only in this guide <span class="muted">(listed on the Freight-only sheet)</span></label>`}
+    ${g === null ? "" : rrMapsHTML(r, g)}
     ${g === null ? "" : rrLinesHTML(r, g)}
     ${r.kind === "freight" && !trs.length ? "" : `<details class="rrconsist" ${trs.length && trs.length <= 40 ? "open" : ""}><summary><b>Consist by train</b> <span class="small muted">${trs.length} train${trs.length === 1 ? "" : "s"} in this guide, whichever table they were entered from. Edit a train's cars on its own page.</span></summary>
       ${trs.length ? `<table class="sheet small rrcons"><thead><tr><th>Train</th><th>Days</th><th>Cars and services</th></tr></thead><tbody>${trs.map(t => `<tr><td><button class="linkish" data-gotbl='${esc(JSON.stringify({ source: src.id, table: firstTable(t), train: t.id, mode: "train" }))}'>${esc(trLabel(t))}</button>${nameAfter(t) ? `<div class="muted">${esc(nameAfter(t))}</div>` : ""}</td><td>${esc(t.frequency || "Daily")}</td><td>${(t.equipment || []).filter(e => e.type || e.desc).map(e => `<div>${esc(eqLine(e))}</div>`).join("") || `<span class="muted">none entered</span>`}</td></tr>`).join("")}</tbody></table>` : `<p class="small muted">No trains of this railroad in ${esc(src.name)}.</p>`}
     </details>`}`;
+}
+// system maps printed at the head of a railroad's section (Dylan, Nov 27): pictures uploaded as assets, kept on its section for the guide
+// as maps: [{asset, url, type, name, caption, page}]. Removing one deletes the picture unless another guide's section still uses it.
+const mapSrc = m => m.url || "/_blob/" + m.asset;
+function rrMapsHTML(r, g) {
+  const ms = g.maps || [], canAdd = !S.viewOnly && !!S.assets;
+  if (!ms.length && S.viewOnly) return "";
+  return `<h3 style="margin:14px 0 4px">System map${ms.length > 1 ? "s" : ""}</h3>
+    ${ms.length ? `<div class="rrmaps">${ms.map((m, i) => `<figure>${/^image\//.test(m.type || "image/") ? `<button type="button" class="ghost" data-mapview="${i}" title="Open full size" style="padding:0"><img src="${esc(mapSrc(m))}" alt="${esc(m.caption || "System map")}" loading="lazy"></button>` : `<a href="${esc(mapSrc(m))}" target="_blank" rel="noopener">${esc(m.name || "Map (PDF)")}</a>`}
+      <figcaption>${S.viewOnly ? `<span class="small">${esc([m.caption, m.page && "p. " + m.page].filter(Boolean).join(" · "))}</span>` : `<input data-mp="${i}" data-mk="caption" value="${esc(m.caption || "")}" placeholder="Caption, e.g. System map" autocomplete="off" style="flex:1"><input data-mp="${i}" data-mk="page" value="${esc(m.page || "")}" placeholder="Page" autocomplete="off" style="width:4.5em"><button type="button" class="ghost danger" data-mapdel="${i}" aria-label="Remove this map">✕</button>`}</figcaption></figure>`).join("")}</div>` : `<p class="small muted" style="margin:0 0 4px">No map added for this guide. Many larger railroads print a system map at the head of their section.</p>`}
+    ${canAdd ? `<button type="button" class="small-btn" id="mapAdd">＋ Add a map picture</button> <span class="small muted" id="mapMsg">A photo or scan (JPEG, PNG) or a PDF, up to 20 MB.</span><input type="file" id="mapFile" accept="image/*,application/pdf" multiple hidden>` : S.viewOnly ? "" : `<p class="small muted">Adding pictures isn't available in this view.</p>`}`;
 }
 // the railroad's lines as the Guide's section lists them: table number, miles, from/to; each can carry its stations (miles, station, city, state)
 const rrOpenLines = new Set();
@@ -4111,42 +4680,87 @@ function rrLinesHTML(r, g) {
   const missing = mine.filter(t => !lines.some(l => deskT(l) === t));
   const inp = (i, k, v, ph, w) => `<input data-ln="${i}" data-lk="${k}" value="${esc(v || "")}" placeholder="${esc(ph)}" autocomplete="off" style="width:${w}">`;
   return `<h2 style="margin-top:16px">Lines in ${esc(S.sources.find(x => x.id === S.sourceId)?.name || "this guide")}</h2>
-    <p class="small muted" style="margin:0 0 6px">The railroad's lines as its section lists them. A line with a table number links to the table you've entered with that number. Lines with no passenger table (freight only, or service ended) can go here too.</p>
-    ${S.viewOnly ? (lines.length ? `<table class="sheet small"><thead><tr><th>Table</th><th>Miles</th><th>From</th><th>To</th><th>Stations</th></tr></thead><tbody>${lines.map(l => `<tr><td>${esc(l.tableNo || "")}</td><td>${esc(l.miles || "")}</td><td>${esc(l.from || "")}</td><td>${esc(l.to || "")}</td><td>${(l.stations || []).length || ""}</td></tr>`).join("")}</tbody></table>` : `<p class="small muted">No lines entered.</p>`) : `
-    ${lines.length ? `<table class="sheet small rrlines"><thead><tr><th>Table</th><th>Miles</th><th>From</th><th>To</th><th></th><th></th></tr></thead><tbody>${lines.map((l, i) => { const t = deskT(l), open = rrOpenLines.has(i); return `<tr>
-      <td>${inp(i, "tableNo", l.tableNo, "No.", "4.5em")}</td><td>${inp(i, "miles", l.miles, "Miles", "5em")}</td><td>${inp(i, "from", l.from, "From", "12em")}</td><td>${inp(i, "to", l.to, "To", "12em")}</td>
-      <td style="white-space:nowrap">${t ? `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: S.sourceId, table: t.id, train: "", mode: "grid" }))}'>${esc(tlab(t))}</button>` : `<span class="muted">${l.tableNo ? "no table entered" : "no passenger table"}</span>`} · <button class="linkish" data-lnst="${i}">${open ? "Hide stations" : `Stations${(l.stations || []).length ? ` (${l.stations.length})` : ""}`}</button></td>
-      <td class="rowbtns"><button class="ghost" data-lnmove="${i}" data-by="-1" aria-label="Move up" ${i ? "" : "disabled"}>↑</button><button class="ghost" data-lnmove="${i}" data-by="1" aria-label="Move down" ${i < lines.length - 1 ? "" : "disabled"}>↓</button><button class="ghost danger" data-lndel="${i}" aria-label="Remove line">✕</button></td></tr>
-      ${open ? `<tr class="lnst"><td colspan="6">${rrStationsHTML(l, i, t)}</td></tr>` : ""}`; }).join("")}</tbody></table>` : ""}
-    <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="small-btn primary" id="lnNewTable" title="Start a new timetable for this railroad in this guide">＋ New ${esc(rrLabel(r))} table</button><button class="small-btn" id="lnBulk" title="List all of this railroad's tables in this guide at once: number, page, name, date and time zone. Marks and trains are added when you get to each table">＋ Add several tables…</button><button class="small-btn" id="lnAdd">＋ Add a line</button>${missing.length ? `<button class="small-btn" id="lnFill" title="Add a line for each table of this railroad you've entered that isn't listed yet: its number, its ends and its longest mileage">＋ Add the ${missing.length} table${missing.length === 1 ? "" : "s"} you've entered</button>` : ""}</div>`}`;
+    <p class="small muted" style="margin:0 0 6px">The railroad's lines as its section lists them. A line with a table number links to the table you've entered with that number; a table that covers several lines or branches (BAR Table 3) gets one line each, all with its number: ＋ on a line adds another under the same table. Lines with no passenger table (freight only, or service ended) can go here too. Miles can be typed as a sum or subtraction (168.6-148.9).</p>
+    ${S.viewOnly ? (lines.length ? `<table class="sheet small"><thead><tr><th>Table</th><th>Line</th><th>Miles</th><th>From</th><th>To</th><th>Stations</th></tr></thead><tbody>${lines.map(l => `<tr><td>${esc(l.tableNo || "")}</td><td>${esc(l.name || "")}</td><td>${esc(l.miles || "")}</td><td>${esc(l.from || "")}</td><td>${esc(l.to || "")}</td><td>${(l.stations || []).length || ""}</td></tr>`).join("")}</tbody></table>` : `<p class="small muted">No lines entered.</p>`) : `
+    ${lines.length ? `<table class="sheet small rrlines"><thead><tr><th>Table</th><th>Line or branch</th><th>Miles</th><th>From</th><th>To</th><th></th><th></th></tr></thead><tbody>${lines.map((l, i) => { const t = deskT(l), open = rrOpenLines.has(i); return `<tr>
+      <td>${inp(i, "tableNo", l.tableNo, "No.", "4.5em")}</td><td>${inp(i, "name", l.name, "e.g. Searsport Branch", "12em")}</td><td>${inp(i, "miles", l.miles, "Miles", "5em")}</td><td>${inp(i, "from", l.from, "From", "12em")}</td><td>${inp(i, "to", l.to, "To", "12em")}</td>
+      <td style="white-space:nowrap">${t && lines.findIndex(o => deskT(o) === t) !== i ? `<span class="muted">″ ${esc(tlab(t))}</span>` : t ? `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: S.sourceId, table: t.id, train: "", mode: "grid" }))}'>${esc(tlab(t))}</button>` : `<span class="muted">${l.tableTitle || l.page ? esc([l.tableTitle, l.page ? "p. " + l.page : ""].filter(Boolean).join(", ")) : l.tableNo ? "no table entered" : "no passenger table"}</span>`} · <button class="linkish" data-lnst="${i}">${open ? "Hide stations" : `Stations${(l.stations || []).length ? ` (${l.stations.length})` : ""}`}</button></td>
+      <td class="rowbtns"><button class="ghost" data-lnsub="${i}" title="Add another line or branch under ${l.tableNo ? "Table " + esc(l.tableNo) : "this table"}" aria-label="Add a line under the same table">＋</button><button class="ghost" data-lnmove="${i}" data-by="-1" aria-label="Move up" ${i ? "" : "disabled"}>↑</button><button class="ghost" data-lnmove="${i}" data-by="1" aria-label="Move down" ${i < lines.length - 1 ? "" : "disabled"}>↓</button><button class="ghost danger" data-lndel="${i}" aria-label="Remove line">✕</button></td></tr>
+      ${open ? `<tr class="lnst"><td colspan="7">${rrStationsHTML(l, i, t)}</td></tr>` : ""}`; }).join("")}</tbody></table>` : ""}
+    ${lines.length ? `<label class="row small" style="gap:6px;margin:6px 0 0"><input type="checkbox" id="lnSum" ${g.milesFromLines ? "checked" : ""}> Route miles = the sum of these lines <span class="muted">(${esc(linesMiles(g))} mi.${g.milesFromLines ? "" : g.miles ? `; route miles typed now: ${esc(g.miles)}` : ""})</span></label>` : ""}
+    <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="small-btn primary" id="lnNewTable" title="Start a new timetable for this railroad in this guide">＋ New ${esc(rrLabel(r))} table</button><button class="small-btn primary" id="lnSheet" title="One sheet for this railroad's tables and lines in this guide: page, table, line name, from, to and miles; freight-only railroads get lines without timetables">＋ Tables and lines…</button><button class="small-btn" id="lnPages" title="Every timetable of this railroad in this guide in one sheet: type each one's page and date (copied tables keep the section's first page)">Pages and dates…</button><button class="small-btn" id="lnBulk" title="List all of this railroad's tables in this guide at once: number, page, name, date and time zone. Marks and trains are added when you get to each table">＋ Add several tables…</button><button class="small-btn" id="lnAdd">＋ Add a line</button>${lines.some(l => !l.name || !l.from || !l.to) ? `<button class="small-btn" id="lnGuess" title="Best guess from each line's table name: “Main Line - Searsport to St. Leonard” gives Main Line, Searsport, St. Leonard. Only empty boxes are filled">Fill blanks from table names</button>` : ""}${missing.length ? `<button class="small-btn" id="lnFill" title="Add a line for each table of this railroad you've entered that isn't listed yet: its number, its ends and its longest mileage">＋ Add the ${missing.length} table${missing.length === 1 ? "" : "s"} you've entered</button>` : ""}</div>`}`;
 }
 function rrStationsHTML(l, i, t) {
   const st = l.stations || [];
   const cell = (j, k, v, ph, w) => `<input data-sn="${i}" data-sj="${j}" data-sk="${k}" value="${esc(v || "")}" placeholder="${esc(ph)}" autocomplete="off" style="width:${w}">`;
   return `<div style="padding:4px 0 8px 12px">
-    ${st.length ? `<table class="sheet small"><thead><tr><th>Miles</th><th>Station</th><th>City</th><th>State</th><th></th></tr></thead><tbody>${st.map((x, j) => `<tr><td>${cell(j, "miles", x.miles, "Mi.", "4.5em")}</td><td>${cell(j, "name", x.name, "Station", "14em")}</td><td>${cell(j, "city", x.city, "City", "11em")}</td><td>${cell(j, "state", x.state, "St.", "3.5em")}</td><td class="rowbtns"><button class="ghost danger" data-sdel="${i}" data-sj="${j}" aria-label="Remove station">✕</button></td></tr>`).join("")}</tbody></table>` : `<p class="small muted" style="margin:0">No stations listed for this line.</p>`}
+    ${st.length ? (() => { const hasF = st.some(x => x.freq != null), hasN = st.some(x => x.note || x.stationId);   // a station list with frequencies (LIRR Table 1): Every, and the layer station or a note
+      return `<table class="sheet small"><thead><tr><th>Miles</th><th>Station</th><th>City</th><th>State</th>${hasF ? `<th title="Approximate frequency of rail service, as printed">Every</th>` : ""}${hasN ? `<th>Station layer / note</th>` : ""}<th></th></tr></thead><tbody>${st.map((x, j) => `<tr><td>${cell(j, "miles", x.miles, "Mi.", "4.5em")}</td><td>${cell(j, "name", x.name, "Station", "14em")}</td><td>${cell(j, "city", x.city, "City", "11em")}</td><td>${cell(j, "state", x.state, "St.", "3.5em")}</td>${hasF ? `<td>${cell(j, "freq", x.freq, "", "5em")}</td>` : ""}${hasN ? `<td class="small ${x.stationId ? "" : "muted"}">${x.stationId ? `✓ ${esc(stName(x.stationId))} <span class="muted">${esc(x.stationId)}</span>` : ""}${x.note ? `${x.stationId ? " · " : ""}${esc(x.note)}` : ""}</td>` : ""}<td class="rowbtns"><button class="ghost danger" data-sdel="${i}" data-sj="${j}" aria-label="Remove station">✕</button></td></tr>`).join("")}</tbody></table>`; })() : `<p class="small muted" style="margin:0">No stations listed for this line.</p>`}
     <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="small-btn" data-sadd="${i}">＋ Add a station</button><button class="small-btn" data-spaste="${i}" title="Paste rows from a spreadsheet: miles, station, city, state">Paste rows…</button>${t ? `<button class="small-btn" data-sfrom="${i}" title="Use the stations on ${esc(tlab(t))}, in its row order, with their miles">Copy from ${esc(tlab(t))}</button>` : ""}</div></div>`;
 }
 function wireRRGuide(r) {
   const el = $("rrPage"); if (!r) return;
+  wireCarry(r);
   const key = `${S.sourceId}|${r.id}`;
   const save = (now) => {
-    $("rrSaved").textContent = "Saving…"; clearTimeout(rrgTimer);
+    const msg = t => { if ($("rrSaved")) $("rrSaved").textContent = t; };
+    msg("Saving…"); clearTimeout(rrgTimer); rrPending.add(key);
+    const src = S.sourceId;
     rrgTimer = setTimeout(async () => {
-      const body = Object.fromEntries(Object.entries(rrGuide.get(key) || {}).filter(([, v]) => Array.isArray(v) ? v.length : String(v || "").trim()));
-      try { await S.db.doc(`sources/${S.sourceId}/rrpages/${r.id}`).set(body); $("rrSaved").textContent = "Saved"; } catch { $("rrSaved").textContent = "Couldn't save"; }
+      const body = Object.fromEntries(Object.entries(rrGuide.get(key) || {}).filter(([, v]) => v === true || (Array.isArray(v) ? v.length : String(v || "").trim())));
+      try { await S.db.doc(`sources/${src}/rrpages/${r.id}`).set(body); msg("Saved"); } catch { msg("Couldn't save"); }
+      finally { rrSettle(key); }
     }, now ? 0 : 600);
   };
   const g = () => { const x = { ...(rrGuide.get(key) || {}) }; x.lines = structuredClone(x.lines || []); return x; };
-  const put = (x, redraw) => { rrGuide.set(key, x); save(redraw); if (redraw) renderRailroads(); };
+  const put = (x, redraw) => { if (x.milesFromLines) x.miles = linesMiles(x); rrGuide.set(key, x); save(redraw); if (redraw) renderRailroads(); };
   el.querySelectorAll("[data-rrg]").forEach(inp => inp.addEventListener("input", () => { const x = g(); x[inp.dataset.rrg] = inp.value; put(x); }));
-  if ($("rrNoTimes")) $("rrNoTimes").onchange = e => { const x = g(); if (e.target.checked) x.noTimes = true; else delete x.noTimes; put(x, true); };
-  if ($("rrFrOnly")) $("rrFrOnly").onchange = e => { const x = g(); if (e.target.checked) x.freightOnly = true; else delete x.freightOnly; put(x, true); };
+  if ($("rrNoTimes")) $("rrNoTimes").onchange = e => { const x = g(); if (e.target.checked) { x.noTimes = true; delete x.freightOnly; } else delete x.noTimes; put(x, true); };
+  if ($("rrFrOnly")) $("rrFrOnly").onchange = e => { const x = g(); if (e.target.checked) { x.freightOnly = true; delete x.noTimes; } else delete x.freightOnly; put(x, true); };
   el.querySelectorAll("[data-ln]").forEach(inp => inp.addEventListener("input", () => { const x = g(); x.lines[+inp.dataset.ln][inp.dataset.lk] = inp.value; put(x); }));
-  el.querySelectorAll("[data-ln][data-lk=tableNo]").forEach(inp => inp.addEventListener("change", () => renderRailroads()));
+  const lnTb = el.querySelector(".rrlines tbody"); if (lnTb) sheetKeys(lnTb, "input[data-ln]");
+  el.querySelectorAll(".lnst tbody").forEach(tb => sheetKeys(tb, "input[data-sn]"));
+  if ($("lnGuess")) $("lnGuess").onclick = () => { const x = g(); let n = 0;
+    for (const l of x.lines || []) { const t = l.tableTitle || (l.tableNo ? S.tables.find(tt => tt.rr === r.abbrev && String(tt.tableNo).trim().toLowerCase() === String(l.tableNo).trim().toLowerCase())?.title : "") || ""; const gss = guessLine(t);
+      if (gss.name && !String(l.name || "").trim()) { l.name = gss.name; n++; } if (gss.from && !String(l.from || "").trim()) { l.from = gss.from; n++; } if (gss.to && !String(l.to || "").trim()) { l.to = gss.to; n++; } }
+    put(x, true); notice(n ? `Filled ${n} box${n === 1 ? "" : "es"} from table names (best guess; check them).` : "Nothing to fill: the lines already have names and ends, or their tables have no names."); };
+  // miles typed as a sum or subtraction become the figure on leaving the box (the working goes into the line's name if it has none); the sum line redraws
+  el.querySelectorAll("[data-ln][data-lk=miles]").forEach(inp => inp.addEventListener("change", () => { const x = g(), l = x.lines[+inp.dataset.ln], e = milesExpr(inp.value); if (e) { if (!String(l.name || "").trim()) l.name = `(${inp.value.trim()})`; l.miles = e.total; } put(x); redrawKeep(); }));
+  if ($("lnSum")) $("lnSum").onchange = e => { const x = g(); if (e.target.checked) x.milesFromLines = true; else delete x.milesFromLines; put(x, true); };
+  el.querySelectorAll("[data-lnsub]").forEach(b => b.onclick = () => { const x = g(), i = +b.dataset.lnsub; x.lines.splice(i + 1, 0, { tableNo: x.lines[i].tableNo || "", name: "", miles: "", from: "", to: "" }); rrOpenLines.clear(); put(x, true); setTimeout(() => $("rrPage")?.querySelector(`[data-ln="${i + 1}"][data-lk=name]`)?.focus(), 0); });
+  // redraw after leaving a box without losing the box you moved to (and what's being typed there)
+  const redrawKeep = () => setTimeout(() => { const a = document.activeElement, ln = a?.dataset?.ln, lk = a?.dataset?.lk, v = a?.value, pos = a?.selectionStart;
+    renderRailroads().then?.(() => { if (ln == null) return; const f = $("rrPage")?.querySelector(`[data-ln="${ln}"][data-lk="${lk}"]`); if (f) { f.value = v; f.focus(); try { f.setSelectionRange(pos, pos); } catch {} } }); }, 0);
+  el.querySelectorAll("[data-ln][data-lk=tableNo]").forEach(inp => inp.addEventListener("change", redrawKeep));
   el.querySelectorAll("[data-sn]").forEach(inp => inp.addEventListener("input", () => { const x = g(); x.lines[+inp.dataset.sn].stations[+inp.dataset.sj][inp.dataset.sk] = inp.value; put(x); }));
   if ($("lnNewTable")) $("lnNewTable").onclick = () => { LS.set("rr", r.abbrev); goTo({ then: () => tableDialog(null) }); };
   if ($("lnBulk")) $("lnBulk").onclick = () => bulkTablesDialog(r);
+  if ($("lnSheet")) $("lnSheet").onclick = () => tablesLinesDialog(r);
+  if ($("lnPages")) $("lnPages").onclick = () => tablePagesDialog(r);
+  // system maps
+  if ($("mapAdd")) $("mapAdd").onclick = () => $("mapFile").click();
+  if ($("mapFile")) $("mapFile").onchange = async e => {
+    const files = [...e.target.files]; e.target.value = ""; if (!files.length || !S.assets) return;
+    let n = 0;
+    for (const f of files) {
+      if (f.size > 20 * 1024 * 1024) { notice(`${esc(f.name)} is over 20 MB, so it can't be added.`); continue; }
+      if ($("mapMsg")) $("mapMsg").textContent = `Uploading ${f.name}…`; rrPending.add(key);
+      try { const a = await S.assets.upload(f); const x = g(); (x.maps ||= []).push({ asset: a.id, url: a.url, type: a.contentType || f.type, name: f.name, caption: "", page: "" }); rrGuide.set(key, x); n++; }
+      catch (err) { notice(`Couldn't upload ${esc(f.name)}${err?.message ? ": " + esc(err.message) : ""}.`); }
+    }
+    if (n) put(g(), true); else { rrSettle(key); if ($("mapMsg")) $("mapMsg").textContent = ""; }
+  };
+  el.querySelectorAll("[data-mp]").forEach(inp => inp.addEventListener("input", () => { const x = g(); x.maps = structuredClone(x.maps || []); x.maps[+inp.dataset.mp][inp.dataset.mk] = inp.value; put(x); }));
+  el.querySelectorAll("[data-mapview]").forEach(b => b.onclick = () => { const m = (rrGuide.get(key)?.maps || [])[+b.dataset.mapview]; if (!m) return;
+    dialog(`<h2>${esc(m.caption || "System map")}${m.page ? ` <span class="small muted">p. ${esc(m.page)}</span>` : ""}</h2><div style="max-height:75vh;overflow:auto"><img src="${esc(mapSrc(m))}" alt="${esc(m.caption || "System map")}" style="max-width:none;width:100%;cursor:zoom-in" id="mapBig"></div>`, "Close", () => {});
+    const d = document.querySelector("#overlay .dialog"); if (d) { d.style.width = "min(1400px, 96vw)"; d.style.maxWidth = "96vw"; } $("dCancel")?.remove();
+    const im = $("mapBig"); if (im) im.onclick = () => { const big = im.style.width === "100%"; im.style.width = big ? "auto" : "100%"; im.style.cursor = big ? "zoom-out" : "zoom-in"; }; });
+  el.querySelectorAll("[data-mapdel]").forEach(b => b.onclick = () => { const i = +b.dataset.mapdel, m = (rrGuide.get(key)?.maps || [])[i]; if (!m) return;
+    dialog(`<h2>Remove this map?</h2><p>${esc(m.caption || m.name || "The map")} comes off ${esc(rrLabel(r))}'s section for this guide, and the picture is deleted unless another guide uses it.</p>`, "Remove", async () => {
+      const x = g(); x.maps = (x.maps || []).filter((_, j) => j !== i); if (!x.maps.length) delete x.maps; put(x, true);
+      const elsewhere = [...rrGuide.entries()].some(([k, v]) => k !== key && (v?.maps || []).some(q => q.asset === m.asset));
+      if (!elsewhere && S.assets) S.assets.delete(m.asset).catch(() => {});
+    }); });
   if ($("lnAdd")) $("lnAdd").onclick = () => { const x = g(); x.lines.push({ tableNo: "", miles: "", from: "", to: "" }); put(x, true); };
   const ends = t => { const rows = (t.rows || []).filter(q => !q.divider && q.stationId); const nm = q => q ? stName(q.stationId) : ""; const mi = Math.max(0, ...rows.map(q => parseFloat(String(q.miles || "").replace(/,/g, "")) || 0)); return { from: nm(rows[0]), to: nm(rows[rows.length - 1]), miles: mi ? String(mi) : "" }; };
   if ($("lnFill")) $("lnFill").onclick = () => {
@@ -4321,8 +4935,8 @@ async function runFinish(plan) {
   for (const t of plan.done) { const w = edit(t.id); clearTimeout(timers.get(t.id)); w.progress = "done"; for (const k of Object.keys(w.tables || {})) if (tableById(k)) w.tables[k].status = "complete"; }
   const ids = new Set([...fixIds, ...plan.done.map(t => t.id)]);
   let n = 0; const total = ids.size + plan.tables.length;
-  for (const id of ids) { await flush(id); if (++n % 20 === 0) { notice(`Finishing the guide… ${n} of ${total} saved`); await new Promise(r => setTimeout(r, 150)); } }
-  for (const t of plan.tables) { const tb = { ...t, status: "done" }; const i = S.tables.findIndex(x => x.id === t.id); if (i >= 0) S.tables[i] = tb; await saveTable(tb); if (++n % 20 === 0) { notice(`Finishing the guide… ${n} of ${total} saved`); await new Promise(r => setTimeout(r, 150)); } }
+  await flushMany(ids, () => { if (++n % 5 === 0) { const msg = `Finishing the guide… ${n} of ${total} saved`; notice(msg); if ($("dOk")) $("dOk").textContent = `Saving… ${n} of ${total}`; } });
+  for (const t of plan.tables) { const tb = { ...t, status: "done" }; const i = S.tables.findIndex(x => x.id === t.id); if (i >= 0) S.tables[i] = tb; await saveTable(tb); if (++n % 5 === 0) { const msg = `Finishing the guide… ${n} of ${total} saved`; notice(msg); if ($("dOk")) $("dOk").textContent = `Saving… ${n} of ${total}`; await new Promise(r => setTimeout(r, 150)); } }
   return n;
 }
 function finishDialog() {
@@ -5007,12 +5621,15 @@ async function renderHome() {
   // totals
   const summed = data.filter(d => d.summary), sumOf = k => summed.reduce((a, d) => a + (d.summary[k] || 0), 0);
   const started = data.filter(d => d.tables.length && !d.summary);
+  await Promise.all(started.map(d => loadRRPages(d.src.id).catch(() => {})));
   const nTables = data.reduce((a, d) => a + d.tables.length, 0) + sumOf("nTables");
   const nTrains = all.filter(x => Object.keys(x.tr.tables || {}).length && !x.tr.setupOf).length + sumOf("nTrains");
   const nStops = all.reduce((a, x) => a + (x.tr.stops || []).filter(s => s.stationId && !s.pass).length, 0) + sumOf("nStops");
   const stUsed = new Set(all.flatMap(x => (x.tr.stops || []).map(s => s.stationId).filter(Boolean)));
   const statusOf = tr => tStatus(tr);
-  const counts = Object.fromEntries(STATUS_KEYS.map(k => [k, 0])); all.forEach(x => { if (Object.keys(x.tr.tables || {}).length) counts[statusOf(x.tr)]++; });
+  const byIdIn = new Map(data.map(d => [d.src.id, new Map(d.trains.map(t => [t.id, t]))]));
+  const statusIn = x => { const o = x.tr.copyOf && byIdIn.get(x.src.id)?.get(x.tr.copyOf); return o && o.id !== x.tr.id ? tStatus(o) : statusOf(x.tr); };
+  const counts = Object.fromEntries(STATUS_KEYS.map(k => [k, 0])); all.forEach(x => { if (Object.keys(x.tr.tables || {}).length && !x.tr.setupOf && counts[statusIn(x)] !== undefined) counts[statusIn(x)]++; });
   summed.forEach(d => STATUS_KEYS.forEach(k => counts[k] += (d.summary.byStatus || {})[k] || 0));
   // keep this guide's summary up to date, so other guides' Home pages can show it without reading every train
   const cur = data.find(d => d.src.id === S.sourceId && !d.summary);
@@ -5056,6 +5673,12 @@ async function renderHome() {
   const attn = [];
   for (const d of data) { const tm = new Map(d.tables.map(t => [t.id, t]));
     for (const tr of d.trains.filter(t => !t.copyOf && !futureRR(t, d.tables))) for (const is of trainIssues(tr, tm).filter(is => !(tr.knownIssues || {})[`check|${is.table}|${is.text}`])) attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id, mode: "train" }))}'>${trL(tr)}</button> <span class="small muted">${esc(tm.get(is.table) ? `${tm.get(is.table).rr} ${tlab(tm.get(is.table))}` : "")}${data.filter(x => x.tables.length).length > 1 ? " · " + esc(d.src.name) : ""}</span> — ${esc(is.text)}${is.fix === "reverse" ? ` <button class="small-btn" data-rev='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id }))}'>Put stops in time order</button>` : ""}</li>`); }
+  // a table whose page isn't among its railroad's pages in that guide (Dylan, Nov 27: copied tables keep landing on the wrong page)
+  for (const d of data) for (const t of d.tables) { const r = S.rrByAbbrev?.get(t.rr), pr = r && rrPageRange(d.src.id, r), pg = String(t.page || "").match(/\d+/);
+    if (!pr) continue;
+    if (!pg) { attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: t.id, train: "", mode: "grid", then: null }))}'>${tLabel(t)}</button> <span class="small muted">${esc(d.src.name)}</span> — no page entered (${esc(rrLabel(r))}: pp. ${pr[0]}${pr[1] !== pr[0] ? "–" + pr[1] : ""})</li>`); continue; }
+    if (+pg[0] < pr[0] || +pg[0] > pr[1]) attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: t.id, train: "", mode: "grid", then: null }))}'>${tLabel(t)}</button> <span class="small muted">${esc(d.src.name)}</span> — page ${esc(t.page)} is outside ${esc(rrLabel(r))}'s pages (${pr[0]}${pr[1] !== pr[0] ? "–" + pr[1] : ""})</li>`); }
+  for (const d of data) for (const t of d.tables.filter(t => String(t.followUp || "").trim())) attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: t.id, train: "", mode: "grid", then: null }))}'>${tLabel(t)}</button> <span class="small muted">${esc(d.src.name)}</span> — ⚑ ${esc(t.followUp)}</li>`);
   for (const d of data) for (const t of d.tables.filter(t => !String(t.page || "").trim())) attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: t.id, train: "", mode: "grid", then: null }))}' data-editpage="1">${tLabel(t)}</button> — no Guide page number entered, so it can't be put in Guide order. Open it and use Edit table to add the page.</li>`);
   for (const d of data) { const rrs = new Set(d.trains.map(t => trRR(t))), nos = new Set(d.trains.map(t => `${trRR(t)}|${t.trainNo}`));
     for (const tr of d.trains) for (const x of (tr.linkTodos || [])) if (x && x.text && x.rr && (x.trainNo ? nos.has(`${x.rr}|${x.trainNo}`) : rrs.has(x.rr)))
@@ -5076,14 +5699,16 @@ async function renderHome() {
       const nSt = trs.reduce((a, tr) => a + (tr.stops || []).filter(s => s.tableId === t.id && s.stationId && !s.pass).length, 0);
       const go = m => esc(JSON.stringify({ source: d.src.id, table: t.id, train: "", mode: m }));
       const gk = d.src.id + "|" + (t.rr || "");
-      return `<tr data-rrg="${esc(gk)}" ${opened.has(gk) ? "" : "hidden"}><td><button class="linkish" data-go='${go("grid")}'><b>${tLabel(t)}</b></button>${t.page ? ` <span class="small muted">p. ${esc(t.page)}</span>` : ` <span class="small" style="color:var(--warn)" title="No page number entered, so it can't be placed in Guide order">⚠ no page</span>`} ${tStatusSelect(t, trs.length, `data-tstat="${esc(t.id)}"`)}
+      return `<tr data-rrg="${esc(gk)}" ${opened.has(gk) ? "" : "hidden"}><td><button class="linkish" data-go='${go("grid")}'><b>${tLabel(t)}</b></button>${stationsOnly(t) ? ` <span class="small muted" title="${esc(tServiceLabel(t))}">${t.service === "freight" ? "freight only" : t.service === "mixedStations" ? "mixed, no times" : "commuter"}</span>` : ""}${t.page ? ` <span class="small muted">p. ${esc(t.page)}</span>` : ` <span class="small" style="color:var(--warn)" title="No page number entered, so it can't be placed in Guide order">⚠ no page</span>`} ${tStatusSelect(t, trs.length, `data-tstat="${esc(t.id)}"`)}
           ${trs.length ? `<details><summary class="small muted">${trs.length} train${trs.length > 1 ? "s" : ""}</summary><div class="trs">${trs.map(tr => `<button class="chip st-${tStatus(tr)}" data-go='${esc(JSON.stringify({ source: d.src.id, table: t.id, train: tr.id, mode: "train" }))}' title="${esc(tr.trainName || "")} · ${esc(trStLabel(tr))}">${esc(tr.trainNo || "?")}</button>`).join("")}</div></details>` : `<div class="small muted">No trains yet</div>`}</td>
         <td class="n-tr">${trs.length}<span class="mlab"> train${trs.length === 1 ? "" : "s"}</span></td><td class="n-st">${nSt}<span class="mlab"> stops</span></td><td class="prog">${bar(sts)}<div class="small muted">${done} of ${trs.length} done</div></td><td class="small muted ago">${esc(ago(lastEd))}</td>
         <td class="act"><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="small-btn" data-go='${go("grid")}'>Grid</button><button class="small-btn" data-go='${go("train")}'>One train</button></div></td></tr>`;
     };
     // tables grouped by railroad, each group folds open or shut
     const firstPg = rr => Math.min(...d.tables.filter(t => (t.rr || "") === rr).map(pageNo));
-    const rrs = [...new Set(d.tables.map(t => t.rr || ""))].sort((a, b) => firstPg(a) - firstPg(b) || a.localeCompare(b));
+    // a railroad that's freight only in this guide and has no trains isn't listed: Home is for the passenger railroads (Dylan, Nov 22, 2026)
+    const frOnly = rr => { const r = S.rrByAbbrev?.get(rr); return !!r && rrFreightOn(r, d.src.date || "", d.src.id) && !d.trains.some(tr => trRR(tr) === rr); };
+    const rrs = [...new Set(d.tables.map(t => t.rr || ""))].filter(rr => !frOnly(rr)).sort((a, b) => firstPg(a) - firstPg(b) || a.localeCompare(b));
     const rows = rrs.map(rr => {
       const ts = d.tables.filter(t => (t.rr || "") === rr).sort(guideOrder), gk = d.src.id + "|" + rr, shut = !opened.has(gk);
       const nTr = d.trains.filter(tr => ts.some(t => tr.tables?.[t.id])).length;
@@ -5144,8 +5769,13 @@ async function start() {
   render();
   const [db, dl] = await Promise.all([window.claude?.use?.("db") ?? null, window.claude?.use?.("downloads") ?? null]);
   S.db = db; S.dl = dl;
+  // pictures (system maps): resolves later, or null where uploads aren't available
+  Promise.resolve(window.claude?.use?.("assets") ?? null).then(a => { S.assets = a; if (a && S.page === "railroads") renderRailroads(); }).catch(() => {});
   $("btnExport").disabled = $("btnBackup").disabled = !dl;
   if (!db) { notice("Saving isn't available in this view. Open this page on claude.ai while signed in."); await loadStations(); return; }
+  // this device remembers nothing (the phone app): pick up where the last device left off
+  try { const pd = (await db.doc("prefs/desk").get())?.data?.() || {}; for (const k of LS_SHARED) if (pd[k] != null) lsShared[k] = pd[k];
+    if (!S.sourceId && lsShared.source) { S.sourceId = lsShared.source; S.tableId = LS.get("table", ""); } } catch {}
   let picking = false;
   db.collection("sources").onSnapshot(async snap => {
     S.sources = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -5156,7 +5786,10 @@ async function start() {
   db.collection("stationfixes").onSnapshot(snap => { S.stationFixes = snap.docs.map(d => ({ id: d.id, ...d.data() })); if (S.baseRows) { rebuildStations(); render(); } }, dbError);
   db.collection("newstations").onSnapshot(snap => { S.newStations = snap.docs.map(d => ({ id: d.id, ...d.data() })); if (S.baseRows) { rebuildStations(); renderTrainList(); } }, dbError);
   db.collection("railroads").onSnapshot(snap => {
-    S.railroads = snap.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.abbrev.localeCompare(b.abbrev));
+    // a railroad with a save on its way keeps its local copy: an echo of an earlier save would otherwise undo what's been typed since
+    // (Dylan, Nov 27: an ownership row's From/To/Note emptied while typing across the row)
+    const local = new Map((S.railroads || []).map(r => [r.id, r]));
+    S.railroads = snap.docs.map(d => rrSaving.has(d.id) && local.has(d.id) ? local.get(d.id) : ({ ...d.data(), id: d.id })).sort((a, b) => a.abbrev.localeCompare(b.abbrev));
     if (S.page === "railroads" && !$("rrPage").contains(document.activeElement)) renderRailroads();
     S.rrByAbbrev = new Map(S.railroads.map(r => [r.abbrev, r]));
   }, dbError);
@@ -5235,6 +5868,7 @@ function tableColumns(T, trs) {
     const cores = new Map(); for (const x of col) { const r = findC(x.id); if (!cores.has(r)) cores.set(r, []); cores.get(r).push(x); }
     col.main = [...cores.values()].reduce((a, b) => b.length > a.length ? b : a);
     col.heading = col.map(x => x.tables?.[T]?.colName).find(Boolean) || "";
+    col.noHeading = col.some(x => x.tables?.[T]?.colNone);   // an unnamed train: no heading at all (Dylan, Nov 29)
     return col;
   });
 }
@@ -5245,7 +5879,7 @@ function renderTableView(el, t) {
   const rows = (t.rows || []).slice();
   for (const tr of allTrs) if (!rowsDeferred(tr)) for (const s of tStops(tr)) if (s.stationId && !rows.some(r => r.rid === s.rid)) rows.push({ rid: s.rid || "", stationId: s.stationId });
   const cellFor = (tr, r) => tStops(tr).find(s => s.rid && s.rid === r.rid) || (!r.rid ? tStops(tr).find(s => s.stationId === r.stationId) : null);
-  if (!allTrs.length) { el.innerHTML = `<div class="empty">No trains on this table yet.</div>`; return; }
+  if (!allTrs.length) { el.innerHTML = stationsOnly(t) && rows.length ? `<div class="card"><p class="small muted" style="margin:0 0 6px">${esc(tServiceLabel(t)[0].toUpperCase() + tServiceLabel(t).slice(1))}: ${rows.filter(r => !r.divider).length} stations.</p><ol class="small" style="margin:0;padding-left:1.6em">${rows.map(r => r.divider ? `<li style="list-style:none;margin-left:-1.6em" class="muted">${esc(r.label || "—")}</li>` : `<li>${esc(stLabel(r.stationId))}</li>`).join("")}</ol></div>` : `<div class="empty">${stationsOnly(t) ? `This table is ${esc(tServiceLabel(t))}; no stations entered yet.` : "No trains on this table yet."}</div>`; return; }
   const used = new Set();
   const cell = (col, r) => {
     const hits = col.map(tr => cellFor(tr, r) || (isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null)).filter(Boolean);
@@ -5259,9 +5893,8 @@ function renderTableView(el, t) {
   const noOf = tr => tr.placeholder && !tr.trainNo ? `Unnumbered ${trRR(tr)} train${tr.description ? ": " + tr.description : ""}` : `${trRR(tr) !== t.rr ? trRR(tr) + " " : ""}No. ${(tr.copyOf && tr.tables?.[t.id]?.printedAs) || tr.trainNo || "?"}`;
   const head = (col, only) => {
     // the heading: a typed one, else the name most of the column's main trains share (Silver Meteor over The Senator)
-    const tally = new Map(); for (const x of col.main || col) { const nmx = x.tables?.[t.id]?.shownName || x.trainName; if (nmx) tally.set(nmx, (tally.get(nmx) || 0) + 1); }
-    const top = [...tally].sort((a, b) => b[1] - a[1])[0];
-    const names = col.heading ? [col.heading] : top ? [top[0]] : [], fqs = new Set(col.map(x => x.frequency || "Daily"));
+    const auto = colAutoName(col, t.id);
+    const names = col.noHeading ? [] : col.heading ? [col.heading] : auto ? [auto] : [], fqs = new Set(col.map(x => x.frequency || "Daily"));
     // one frequency for the whole column when they all match; otherwise name the train it belongs to
     const fq = fqs.size === 1 ? [...fqs].filter(f => f !== "Daily") : col.filter(x => (x.frequency || "Daily") !== "Daily").map(x => `${noOf(x)}: ${x.frequency}`);
     const key = (col.main || col)[0].id;
@@ -5303,17 +5936,26 @@ function renderTableView(el, t) {
   el.querySelectorAll("[data-colname]").forEach(b => b.onclick = () => colHeadingDialog(t.id, b.dataset.colname));
 }
 // type a heading for one table-view column (kept on the column's main train for this table)
+// the name a column gets when none is typed: the most common name among its main trains, counting only this table's
+// railroad's trains when it has any there (Southern Table 1: The Piedmont, not the Penn Central connection's name)
+function colAutoName(col, T) {
+  const rr = tableById(T)?.rr, pool0 = col.main || col;
+  const own = pool0.filter(x => trRR(x) === rr), own2 = col.filter(x => trRR(x) === rr);
+  const pool = own.length ? own : own2.length ? own2 : pool0;
+  const tally = new Map(); for (const x of pool) { const nmx = x.tables?.[T]?.shownName || x.trainName; if (nmx) tally.set(nmx, (tally.get(nmx) || 0) + 1); }
+  return ([...tally].sort((a, b) => b[1] - a[1])[0] || [""])[0];
+}
 function colHeadingDialog(T, id) {
   const col = tableColumns(T, trainsInTable()).find(c => c.some(x => x.id === id)) || []; if (!col.length) return;
-  const tally = new Map(); for (const x of col.main || col) { const nmx = x.tables?.[T]?.shownName || x.trainName; if (nmx) tally.set(nmx, (tally.get(nmx) || 0) + 1); }
-  const cur = col.heading || "", auto = ([...tally].sort((a, b) => b[1] - a[1])[0] || [""])[0];
+  const cur = col.heading || "", auto = colAutoName(col, T);
   dialog(`<h2>Column heading</h2>
     <p class="small muted">For the column with ${col.map(x => esc(trLabel(x))).join(", ")} on ${esc(tableName(tableById(T)))}.</p>
     <label class="f"><span>Heading</span><input id="dColHead" value="${esc(cur)}" placeholder="${esc(auto || "e.g. Silver Meteor")}" autocomplete="off"></label>
-    <p class="small muted" style="margin:2px 0 0">Leave blank to use the main train's name${auto ? ` (${esc(auto)})` : ""}.</p>`, "Save", () => {
-    const v = $("dColHead").value.trim();
-    for (const x of col) if (x.tables?.[T]?.colName) delete edit(x.id).tables[T].colName;
-    if (v) edit(id).tables[T].colName = v;
+    <p class="small muted" style="margin:2px 0 0">Leave blank to use the main train's name${auto ? ` (${esc(auto)})` : ""}.</p>
+    <label class="row small" style="gap:6px;margin-top:6px"><input type="checkbox" id="dColNone" ${col.noHeading ? "checked" : ""}> No heading: an unnamed train</label>`, "Save", () => {
+    const v = $("dColHead").value.trim(), none = $("dColNone").checked;
+    for (const x of col) if (x.tables?.[T]?.colName || x.tables?.[T]?.colNone) { const w = edit(x.id); delete w.tables[T].colName; delete w.tables[T].colNone; }
+    if (none) edit(id).tables[T].colNone = true; else if (v) edit(id).tables[T].colName = v;
     renderEntry();
   });
 }

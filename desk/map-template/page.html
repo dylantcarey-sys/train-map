@@ -143,6 +143,7 @@
           <option value="dark-gray-vector">Dark gray</option><option value="osm">OpenStreetMap</option>
         </select>
         <label class="chk"><input type="checkbox" id="showTrainLabels" checked> Train number labels</label>
+        <label class="chk" title="Mixed trains carried passengers on freight trains: their times were approximate and stops could be long. Drawn as hollow circles; stops at stations not in the stations layer are skipped."><input type="checkbox" id="showMixed"> Mixed trains (times approximate)</label>
         <label class="chk"><input type="checkbox" id="showAllStations"> Stations where trains stop (small dots)</label>
         <label class="chk"><input type="checkbox" id="showUnserved"> Lines without passenger service at this date</label>
         <label class="chk"><input type="checkbox" id="onlyWatchedLines"> Only lines of the railroads being shown</label>
@@ -403,7 +404,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     routeLayer.removeAll();
     if (!$("showRoutes").checked) return;
     const seen = new Set();
-    for (const t of S.trips.filter(t => !S.rrOff.has(t.rr))) for (const L of t.legs) {   // every train in the source, whatever day is chosen
+    for (const t of S.trips.filter(t => !S.rrOff.has(t.rr) && (!isMixed(t) || $("showMixed").checked))) for (const L of t.legs) {   // every train in the source, whatever day is chosen
       if (L.straight) continue; const k = t.rr + L.fromName + L.toName; if (seen.has(k)) continue; seen.add(k);
       const c = hexRGB(S.colors.get(t.rr)); routeLayer.add(new Graphic({ geometry: new Polyline({ paths: [L.pts], spatialReference: WM }), symbol: { type: "simple-line", color: [...c, 0.55], width: 3.2 } }));
     }
@@ -454,17 +455,20 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 48" width="24" height="48"><rect x="3.5" y="2.5" width="17" height="43" rx="4" fill="#161616" stroke="${sel ? "#f2b705" : "#ffffff"}" stroke-width="${sel ? 2.6 : 1.6}"/><path d="M6 7.5 Q12 4.5 18 7.5 L18 11 L6 11 Z" fill="#9aa3a8"/><rect x="6" y="13" width="12" height="1.2" fill="#9aa3a8"/>${[22, 30, 38].map(y => `<circle cx="12" cy="${y}" r="2.6" fill="none" stroke="#9aa3a8" stroke-width="1.1"/>`).join("")}</svg>`;
     const u = "data:image/svg+xml;base64," + btoa(svg); locoCache.set(k, u); return u;
   };
+  // mixed trains (Dylan, Nov 29): a hollow circle in the railroad's colour, hidden unless "Mixed trains" is ticked
+  const isMixed = t => (t.tags || []).some(x => /^mixed/i.test(x));
+  const mixedSymbol = (color, sel) => ({ type: "simple-marker", style: "circle", size: sel ? 12 : 9, color: [255, 255, 255, 0.85], outline: { color: [...hexRGB(color), 1], width: sel ? 3 : 2 } });
   const trainSymbol = (color, angle, sel) => ({ type: "picture-marker", url: locoURL(color, sel), width: sel ? 10.5 : 8.25, height: sel ? 21 : 16.5, angle });
   function makeTrainGraphics() {
     trainsLayer.removeAll(); labelsLayer.removeAll(); S.graphics.clear();
     for (const t of S.trips) {
       const color = S.colors.get(t.rr);
-      const g = new Graphic({ geometry: null, symbol: trainSymbol(color, 0), attributes: { key: t.key } });
+      const g = new Graphic({ geometry: null, symbol: isMixed(t) ? mixedSymbol(color) : trainSymbol(color, 0), attributes: { key: t.key } });
       const l = new Graphic({ geometry: null, symbol: { type: "text", text: t.no, color, haloColor: "white", haloSize: 1.6, yoffset: 12, font: { size: 9.5, weight: "bold" } } });
       trainsLayer.add(g); labelsLayer.add(l); S.graphics.set(t.key, { t, g, l, color, angle: null });
     }
   }
-  const usesLine = t => !S.lineFilter || t.legs.some(L => (L.used || []).includes(+S.lineFilter));
+  const usesLine = t => (!isMixed(t) || $("showMixed").checked) && (!S.lineFilter || t.legs.some(L => (L.used || []).includes(+S.lineFilter)));
   const visibleTrips = () => S.trips.filter(t => !S.rrOff.has(t.rr) && usesLine(t) && runsToday(t));
   // does this train run on the chosen day (any of its runs touching the day)?
   // the run that left `back` days before the map's date: weekly days, alternate-day service and one-off dates all count
@@ -568,7 +572,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
       if (o.t.combo && o.t.lead) { const nos = onShared(o.t, p) ? [o.t.no, ...o.t.family.filter(f => f !== o.t && onShared(f, C.positionAt(f, S.t, runsBack, po))).map(f => f.no)] : [o.t.no]; const txt = nos.join(" / ");
         if (o.l.symbol.text !== txt) { const sy = typeof o.l.symbol.clone === "function" ? o.l.symbol.clone() : { ...o.l.symbol }; sy.text = txt; o.l.symbol = sy; } }
       const sel = o.t.key === S.selected;
-      if (o.angle === null || Math.abs(p.angle - o.angle) > 3 || o.sel !== sel) { o.angle = p.angle; o.sel = sel; o.g.symbol = trainSymbol(o.color, p.angle, sel); }
+      if (o.angle === null || Math.abs(p.angle - o.angle) > 3 || o.sel !== sel) { o.angle = p.angle; o.sel = sel; o.g.symbol = isMixed(o.t) ? mixedSymbol(o.color, sel) : trainSymbol(o.color, p.angle, sel); }
     }
     $("count").textContent = S.trips.length ? `${running} running` : "";
     if (($("onlyRunning").checked || $("onlyInView").checked) && Date.now() - listAt > 700) renderList();
@@ -604,7 +608,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
       <div class="hint" style="margin:0">${esc(t.rrName)}${t.alsoCalled ? " · also " + esc(t.alsoCalled) : ""}</div>${t.names && /[(\[]/.test(t.names) ? `<div class="hint" style="margin:0">Names: ${esc(t.names)}</div>` : ""}
       <div class="hint" style="margin:2px 0 0">${esc(t.freq || "Daily")} · Table ${esc(t.tables.join(", "))}${back ? ` · left ${back === 1 ? "yesterday" : back + " days ago"}` : ""}</div>
       <div style="margin-top:6px">${line}</div>
-      ${t.tags?.length ? `<div class="hint">${t.tags.map(x => `<span class="tag">${esc(x)}</span>`).join(" ")}</div>` : ""}${t.shiftNote ? `<div class="hint" style="color:var(--warn)">${esc(t.shiftNote)} The map uses the changed times.</div>` : ""}
+      ${isMixed(t) ? `<div class="hint" style="color:var(--warn)">Mixed train (passengers on a freight train): times are approximate, and stops for freight could be long. Stops at stations not in the stations layer are skipped.</div>` : ""}${t.tags?.length ? `<div class="hint">${t.tags.map(x => `<span class="tag">${esc(x)}</span>`).join(" ")}</div>` : ""}${t.shiftNote ? `<div class="hint" style="color:var(--warn)">${esc(t.shiftNote)} The map uses the changed times.</div>` : ""}
       ${t.combo && t.family ? `<div class="hint">Runs combined with ${t.family.filter(f => f !== t).map(f => esc(f.id + (f.name ? " " + f.name : ""))).join(", ")} where their times match</div>` : ""}${t.consist ? `<div class="hint">${esc(t.consist)}</div>` : ""}${!linksOf(t).length && t.from ? `<div class="hint">Runs through from ${esc(t.from)}</div>` : ""}${!linksOf(t).length && t.to ? `<div class="hint">Continues as ${esc(t.to)}</div>` : ""}
       ${linkHtml(t)}
       <table>${rows}</table><div class="hint">Printed local times. Bold = p.m.</div>
@@ -657,6 +661,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   $("play").onclick = () => { S.playing = !S.playing; $("play").textContent = S.playing ? "❚❚ Pause" : "▶ Play"; if (S.playing) requestAnimationFrame(tick); };
   $("slider").oninput = e => setTime(+e.target.value);
   $("showTrainLabels").onchange = render;
+  $("showMixed").onchange = () => { drawRoutes(); renderList(); render(); };
   $("showAllStations").onchange = e => { if (dotsLayer) dotsLayer.visible = e.target.checked; };
   $("showUnserved").onchange = drawLines; $("onlyWatchedLines").onchange = () => { drawLines(); drawStations(); };
   $("lineFilter").onchange = e => { S.lineFilter = e.target.value; renderList(); drawLines(); render(); };

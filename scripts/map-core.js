@@ -329,7 +329,7 @@ const MapCore = (() => {
     for (const [k, g] of opts.seed || []) legCache.set(k, { ...g, trains: new Set(), seeded: true });
     const out = [];
     for (const t of trips) {
-      const ok = t.stops.filter(s => { const st = stations.get(s.sid); if (!st) { missing.set(s.sid, s.name); return false; } s.st = st; s.p = toMerc([st.lon, st.lat]); return true; });
+      const ok = t.stops.filter(s => { const st = stations.get(s.sid); if (!st) { if (!(t.tags || []).some(x => /^mixed/i.test(x))) missing.set(s.sid, s.name); return false; }   /* a mixed train's small stations stay off the layer on purpose */ s.st = st; s.p = toMerc([st.lon, st.lat]); return true; });
       if (ok.length < 2) continue;
       const trip = { ...t, stops: ok, legs: [] };
       const fac = netArg && lineFactor ? lineFactor(t.rrName, t.rr, t) : null;
