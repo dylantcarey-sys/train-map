@@ -23,3 +23,6 @@ Repeat visits already reuse lines, stations and routes saved in the browser; the
 ## Desk: changes to make later
 - Tables the Guide prints without a number or letter (the Little Rock condensed table, both RF&P tables): Dylan gave them numbers so the Desk works. Let a table have no number (named by railroad and title instead) and keep Guide order by page.
 (done 2026-10-12: marks box, table view width and two-direction layout, Add trains picker/ticks)
+
+## Desk: next substantial change (Dylan, Dec 7)
+- Freight-only tables (service freight / freightPass): hide the time zone on screen (keep the `tz` field in the data; no need to set it).
