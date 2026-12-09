@@ -6027,6 +6027,9 @@ function tableColumns(T, trs) {
     const n = homeOf(a) + homeOf(b); join(a, b); homeIn.set(find(a), n); if (core) joinC(a, b); return true;
   };
   for (const x of trs) { const c = colOf(x); if (c && c !== "own" && ids.has(c)) { const n = homeOf(c) + homeOf(x.id); join(c, x.id); joinC(c, x.id); homeIn.set(find(c), n); } }
+  // trains put in a column by hand (col, or a column others are put in) stay in their own columns: a through link between two such columns of this
+  // railroad doesn't merge them (UP condensed Table J: 104-105 reads down, 19-106-103 reads up; 106's cars run on with 104, printed in the other column; Dylan, Dec 8)
+  const hand = new Set(); for (const x of trs) { const c = colOf(x); if (c && c !== "own" && ids.has(c)) { hand.add(x.id); hand.add(c); } }
   for (const pass of [0, 1, 2]) for (const x of trs) {   // (pass 2 again: a train listed before its column's own train had joined)
     // a train printed in another's column (col) still carries its through cars on: CG 14 runs through to SCL 5's Albany section, printed in SCL 5's
     // column on Table L, and that section runs on to SCL 93 at Jacksonville, so the whole City of Miami is one column (Dylan, Dec 5). Connections don't.
@@ -6038,6 +6041,7 @@ function tableColumns(T, trs) {
       if (!o || o.id === x.id || (colOf(o) && linkKind(l) === "conn")) continue;
       // home trains joined to each other first (SCL 12 · 5 on an SCL table), then everything else
       if ((isHome(x) && isHome(o)) !== !pass) continue;
+      if (!pass && hand.has(x.id) && hand.has(o.id) && find(x.id) !== find(o.id)) continue;
       const eo = ends(o); if (!eo) continue;
       let ok = false, core = false;
       if (linkKind(l) !== "conn") {
