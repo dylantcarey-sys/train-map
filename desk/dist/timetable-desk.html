@@ -1678,6 +1678,9 @@ async function flush(id) {
   // a train with any timed stop counts as started: "Not started" becomes "In progress" on its own
   if (!w.progress && !_isDeleted(w) && !futureRR(w) && (w.stops || []).some(s => s.stationId && (s.arr || s.dep))) w.progress = "working";
   tagMixedOnJoin(w, S.trains.get(id));
+  // Done means done on every table in this guide: a table added to a Done train since (a lettered table first, then the numbered
+  // ones; Dylan, Dec 8) reopens it at that table's status
+  reopenDone(w);
   const { id: _, _deleted, ...full } = w;
   const body = compactTrain(full);
   body.updatedAt = new Date().toISOString();
@@ -1996,7 +1999,7 @@ const futureRR = (tr, tables = S.tables) => { const rr = tr?.rr || ""; return !!
 // a train's number, or another railroad's number for the same train (pool trains: UP 457 is also BN 337)
 const alsoNos = tr => String(tr?.alsoNumbered || "").split(/[,;]+/).map(x => x.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/)).filter(Boolean).map(m => ({ rr: m[1].toUpperCase(), no: m[2] }));
 const numIs = (tr, rr, no) => (trRR(tr) === rr && tr.trainNo === no) || alsoNos(tr).some(x => x.rr === String(rr).toUpperCase() && x.no === no);
-const tStatus = tr => tr?.copyOf && trainDoc(tr.copyOf) && tr.copyOf !== tr.id ? tStatus(trainDoc(tr.copyOf)) : futureRR(tr) ? "future" : tr?.progress ? (STATUS_OF_PROG[tr.progress] || "created") : ((tr?.stops || []).some(s => s.stationId && (s.arr || s.dep)) ? "adding" : "created");
+const tStatus = tr => tr?.copyOf && trainDoc(tr.copyOf) && tr.copyOf !== tr.id ? tStatus(trainDoc(tr.copyOf)) : futureRR(tr) ? "future" : tr?.progress ? (tr.progress === "done" && openTableStatus(tr)) || (STATUS_OF_PROG[tr.progress] || "created") : ((tr?.stops || []).some(s => s.stationId && (s.arr || s.dep)) ? "adding" : "created");
 // a train's status is kept per table; the train itself is only as far along as its least finished table in this guide (Dylan, Dec 5:
 // Done on Table D doesn't make the train Done while Table 1 is still open). Tables with no status of their own don't hold it back.
 function setTrainStatus(w, k) {
@@ -2005,6 +2008,12 @@ function setTrainStatus(w, k) {
   const lo = sts.length ? sts.reduce((a, b) => statusIdx(a) <= statusIdx(b) ? a : b) : k;
   const p = PROG_OF_STATUS[lo] ?? ""; if (p) w.progress = p; else delete w.progress;
 }
+// a train marked Done that has a table entry in this guide still open goes back to its least finished table's status
+function openTableStatus(tr) {
+  const sts = Object.keys(tr?.tables || {}).filter(t => tableById(t) && tr.tables[t].status && tr.tables[t].status !== "complete").map(t => tr.tables[t].status);
+  return sts.length ? sts.reduce((a, b) => statusIdx(a) <= statusIdx(b) ? a : b) : "";
+}
+function reopenDone(w) { if (w.progress !== "done") return; const lo = openTableStatus(w); if (!lo) return; const p = PROG_OF_STATUS[lo] ?? ""; if (p) w.progress = p; else delete w.progress; }
 // the status shown for a train on the open table: its entry for this table, else the train's own
 const tblStatus = (tr, T = S.tableId) => !tr?.copyOf && tr?.tables?.[T]?.status && tStatus(tr) !== "future" ? (OLD_STATUS[tr.tables[T].status] || tr.tables[T].status) : tStatus(tr);
 // the train's other tables in this guide not yet marked done
