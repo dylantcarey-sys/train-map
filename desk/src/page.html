@@ -4371,8 +4371,6 @@ async function renderRailroads() {
     try { await S.db.doc(`railroads/${id}`).set(body); S.rrByAbbrev = new Map(S.railroads.map(r => [r.abbrev, r])); notice(`Short name changed to ${esc(v)}.`); renderRailroads(); } catch { notice("Couldn't save the new short name."); }
   };
   el.querySelectorAll("[data-gotbl]").forEach(b => b.onclick = () => goTo(JSON.parse(b.dataset.gotbl)));
-  // guide tab → Railroad tab's Ownership section (Dylan, Dec 4: it was hard to find)
-  if ($("rgOwn")) $("rgOwn").onclick = () => { LS.set("rrTab", "rr"); renderRailroads(); setTimeout(() => { const h = [...($("rrPage")?.querySelectorAll("h2") || [])].find(x => x.textContent.trim() === "Ownership"); h?.scrollIntoView?.({ block: "start", behavior: "smooth" }); if (!(S.railroads.find(x => x.id === rrSel)?.owners || []).length) $("owAdd")?.click(); }, 50); };
   el.querySelectorAll("[data-rrnav]").forEach(b => b.onclick = () => { rrSel = b.dataset.rrnav; LS.set("rrSel", rrSel); LS.set("rrTab", "g:" + S.sourceId); renderRailroads(); $("rrPage")?.scrollIntoView?.({ block: "start" }); });
   // (Dylan, Dec 13: on some railroads with an owner entered, nothing on the Railroad tab saved: no "Saving…", ✕ and ＋ Add an owner dead,
   // not reproduced here.) A failure while wiring the guide tab no longer stops the Railroad tab's own controls being wired; it says what failed.
@@ -4404,18 +4402,6 @@ async function renderRailroads() {
   el.querySelectorAll("[data-pd]").forEach(inp => inp.addEventListener("input", () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; rr.periods[+inp.dataset.pd][inp.dataset.pk] = inp.value; saveRR(rr); }));
   if ($("pdAdd")) $("pdAdd").onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; (rr.periods ||= []).push({ name: "", chartered: "", from: "", to: "" }); saveRR(rr, true); renderRailroads(); };
   el.querySelectorAll("[data-pddel]").forEach(b => b.onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; rr.periods.splice(+b.dataset.pddel, 1); if (!rr.periods.length) delete rr.periods; saveRR(rr, true); renderRailroads(); });
-  // ownership rows
-  el.querySelectorAll("input[data-ow]").forEach(inp => inp.addEventListener("input", () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; if (!rr?.owners?.[+inp.dataset.ow]) return; rr.owners[+inp.dataset.ow][inp.dataset.ok] = inp.value; saveRR(rr); }));
-  el.querySelectorAll("input[data-ow]").forEach(inp => inp.addEventListener("change", () => setTimeout(() => { if (!document.activeElement?.dataset?.ow) renderRailroads(); }, 0)));
-  // picking an owner saves without redrawing: typing a name in the closed list fires change on every letter ("D" picked Delaware and Hudson
-  // before "Detroit" was typed), so the page redraws only once the list loses focus
-  el.querySelectorAll("select[data-ow]").forEach(sel => { sel.addEventListener("change", () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr?.owners?.[+sel.dataset.ow]) return; rr.owners[+sel.dataset.ow].rr = sel.value; saveRR(rr); });
-    sel.addEventListener("blur", () => setTimeout(() => { if (!document.activeElement?.dataset?.ow) renderRailroads(); }, 0)); });
-  // (Dylan, Dec 4: "＋ Add an owner" did nothing after picking an owner: leaving the owner list redraws the page on blur, which swapped the
-  // button out between mouse down and up, so the click never landed.) The buttons act on mouse down, keeping focus where it is; keyboard still clicks.
-  const owBtn = (b, fn) => { b.addEventListener("mousedown", e => { if (e.button) return; e.preventDefault(); fn(); }); b.addEventListener("click", e => { if (e.detail === 0) fn(); }); };
-  if ($("owAdd")) owBtn($("owAdd"), () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; (rr.owners ||= []).push({ rr: "", from: "", to: "", note: "" }); saveRR(rr, true); renderRailroads(); setTimeout(() => $("rrPage")?.querySelector(`select[data-ow="${rr.owners.length - 1}"]`)?.focus(), 0); });
-  el.querySelectorAll("[data-owdel]").forEach(b => owBtn(b, () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr?.owners) return; rr.owners.splice(+b.dataset.owdel, 1); if (!rr.owners.length) delete rr.owners; saveRR(rr, true); renderRailroads(); }));
   el.querySelectorAll("[data-pdmove]").forEach(b => b.onclick = () => { const rr = S.railroads.find(x => x.id === rrSel); if (!rr) return; const i = +b.dataset.pdmove, j = i + +b.dataset.by; if (j < 0 || j >= rr.periods.length) return; [rr.periods[i], rr.periods[j]] = [rr.periods[j], rr.periods[i]]; saveRR(rr, true); renderRailroads(); });
 }
 // ---------- freight-only railroads: one quick sheet per guide ----------
@@ -4658,18 +4644,44 @@ async function renderFreightSheet(el, src0, onDate) {
   });
 }
 function rrOwnersHTML(r, onDate) {
-  const os = r.owners || [], others = S.railroads.filter(x => x.id !== r.id).sort((a, b) => rrLabel(a).localeCompare(rrLabel(b)));
+  // (Dylan, Dec 13: the inline ownership rows didn't save on his Chromebook once an owner was entered.) Rebuilt: the Railroad tab shows the
+  // owners read-only, and "Edit ownership…" opens a dialog that saves only when you press Save, so nothing depends on typing-time saves.
+  const os = r.owners || [];
   const nm = id => { const x = S.railroads.find(q => q.id === id); return x ? rrLabel(x) : "(railroad removed)"; };
   const subs = S.railroads.filter(x => x.id !== r.id && (x.owners || []).some(o => o.rr === r.id)).sort((a, b) => rrLabel(a).localeCompare(rrLabel(b)));
   const subLine = x => `<li><button class="linkish" data-rr="${esc(x.id)}">${esc(rrLabel(x))}</button>${(x.owners || []).filter(o => o.rr === r.id).map(o => { const co = (x.owners || []).filter(q => q.rr !== r.id && q.rr && (!o.from || !q.to || (rrDate(q.to, true) || "") >= (rrDate(o.from, false) || "")) && (!o.to || !q.from || (rrDate(q.from, false) || "") <= (rrDate(o.to, true) || ""))); return `<span class="small muted"> ${[ownSpan(o), co.length ? "jointly with " + co.map(q => nm(q.rr)).join(" and ") : "", o.note].filter(Boolean).map(esc).join(" · ")}</span>`; }).join("")}${onDate && !rrOwnersOn(x, onDate).some(o => o.rr === r.id) ? `<span class="small muted"> (not on this guide's date)</span>` : ""}</li>`;
-  const cell = (i, k, v, ph, w) => `<input data-ow="${i}" data-ok="${k}" value="${esc(v || "")}" placeholder="${esc(ph)}" autocomplete="off" style="width:${w}">`;
   return `<h2 style="margin-top:16px">Ownership</h2>
-    <p class="small muted" style="margin:0 0 6px">The railroads that owned or controlled it, with dates. Jointly owned: one row for each owner (PRSL: PRR and Reading to 1968, then Penn Central and Reading). It's listed as a subsidiary on each owner's page, and on the guide tabs for the guide's date.</p>
-    ${S.viewOnly ? (os.length ? `<ul class="attn">${os.map(o => `<li>${esc(nm(o.rr))}${[ownSpan(o), o.note].filter(Boolean).map(t => ` <span class="small muted">${esc(t)}</span>`).join("")}</li>`).join("")}</ul>` : `<p class="small muted">No owner entered.</p>`) : `
-    ${os.length ? `<table class="sheet small rrown"><thead><tr><th>Owned or controlled by</th><th>From</th><th>To</th><th>Note</th><th></th></tr></thead><tbody>${os.map((o, i) => `<tr${onDate && o.rr && ownCovers(o, onDate) ? ' style="background:var(--accent-soft)" title="In effect on this guide\'s date"' : ""}><td><select data-ow="${i}" data-ok="rr" aria-label="Owner"><option value="">Pick a railroad…</option>${others.map(x => `<option value="${esc(x.id)}" ${x.id === o.rr ? "selected" : ""}>${esc(rrLabel(x))} (${esc(x.abbrev)})</option>`).join("")}</select></td><td>${cell(i, "from", o.from, "e.g. 1887", "7em")}</td><td>${cell(i, "to", o.to, "e.g. 1968", "7em")}</td><td>${cell(i, "note", o.note, "e.g. leased; half interest", "14em")}</td><td class="rowbtns"><button class="ghost danger" data-owdel="${i}" aria-label="Remove this owner">✕</button></td></tr>`).join("")}</tbody></table>` : ""}
-    <button class="small-btn" id="owAdd" style="margin-top:6px">＋ Add an owner</button>`}
+    ${os.length ? `<table class="sheet small rrown"><thead><tr><th>Owned or controlled by</th><th>From</th><th>To</th><th>Note</th><th>Source</th></tr></thead><tbody>${os.map(o => `<tr${onDate && o.rr && ownCovers(o, onDate) ? ' style="background:var(--accent-soft)" title="In effect on this guide\'s date"' : ""}><td>${o.rr ? `<button class="linkish" data-rr="${esc(o.rr)}">${esc(nm(o.rr))}</button>` : `<span class="muted">(no railroad picked)</span>`}</td><td>${esc(o.from || "")}</td><td>${esc(o.to || "")}</td><td>${esc(o.note || "")}</td><td>${esc(o.source || "")}</td></tr>`).join("")}</tbody></table>` : `<p class="small muted" style="margin:0 0 6px">No owner entered.</p>`}
+    ${S.viewOnly ? "" : `<button class="small-btn" data-ownedit="${esc(r.id)}" style="margin-top:6px">${os.length ? "Edit ownership…" : "＋ Add an owner…"}</button>`}
     ${subs.length ? `<h3 style="margin:12px 0 4px">Its subsidiaries</h3><ul class="attn">${subs.map(subLine).join("")}</ul>` : ""}`;
 }
+// the ownership dialog: one row per owner and period; joint ownership is several rows (PRSL: PRR and Reading to 1968, then Penn Central and Reading)
+function ownershipDialog(rrId) {
+  const r = S.railroads.find(x => x.id === rrId); if (!r || !S.db) return;
+  const others = S.railroads.filter(x => x.id !== r.id).sort((a, b) => rrLabel(a).localeCompare(rrLabel(b)));
+  const opts = sel => `<option value="">Pick a railroad…</option>${others.map(x => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(rrLabel(x))} (${esc(x.abbrev)})</option>`).join("")}`;
+  const row = o => `<tr><td><select data-k="rr" aria-label="Owner" style="max-width:22em">${opts(o.rr)}</select></td><td><input data-k="from" value="${esc(o.from || "")}" placeholder="e.g. 1887" style="width:7em"></td><td><input data-k="to" value="${esc(o.to || "")}" placeholder="e.g. 1968" style="width:7em"></td><td><input data-k="note" value="${esc(o.note || "")}" placeholder="e.g. leased; half interest" style="width:16em"></td><td><input data-k="source" value="${esc(o.source || "")}" placeholder="e.g. OG Nov 1970 p. 504" style="width:12em"></td><td><button type="button" class="ghost danger" data-del aria-label="Remove this row">✕</button></td></tr>`;
+  dialog(`<h2>Ownership: ${esc(rrLabel(r))}</h2>
+    <p class="small muted" style="margin:0 0 8px">The railroads that owned or controlled it, with dates (a year, or a full date). Jointly owned: one row for each owner. Nothing is saved until you press Save.</p>
+    <table class="sheet small"><thead><tr><th>Owned or controlled by</th><th>From</th><th>To</th><th>Note</th><th>Source</th><th></th></tr></thead><tbody id="dOwnRows">${(r.owners || []).map(row).join("")}</tbody></table>
+    <button type="button" class="small-btn" id="dOwnAdd" style="margin-top:6px">＋ Add an owner</button>`, "Save", async () => {
+    const owners = [...$("dOwnRows").querySelectorAll("tr")].map(tr => Object.fromEntries([...tr.querySelectorAll("[data-k]")].map(i => [i.dataset.k, i.value.trim()])))
+      .filter(o => o.rr || o.from || o.to || o.note || o.source).map(o => Object.fromEntries(Object.entries(o).filter(([k, v]) => v || k === "rr")));
+    if (owners.some(o => !o.rr)) return "Pick a railroad on each row (or remove the row with ✕).";
+    const cur = S.railroads.find(x => x.id === rrId) || r, { id, ...body } = cur;
+    remember(`railroads/${id}`, cur);
+    if (owners.length) body.owners = owners; else delete body.owners;
+    try { await S.db.doc(`railroads/${id}`).set(body); } catch (e) { return "Couldn't save: " + (e?.message || e); }
+    if (owners.length) cur.owners = owners; else delete cur.owners;
+    if (S.page === "railroads") renderRailroads();
+  });
+  const tb = $("dOwnRows");
+  tb.addEventListener("click", e => { const b = e.target.closest("[data-del]"); if (b) b.closest("tr").remove(); });
+  $("dOwnAdd").onclick = () => { tb.insertAdjacentHTML("beforeend", row({})); tb.lastElementChild.querySelector("select")?.focus(); };
+  if (!(r.owners || []).length) $("dOwnAdd").click();
+}
+// one listener for the whole page (Railroad tab and guide tab buttons), so it can't be lost when a tab redraws
+document.addEventListener("click", e => { const b = e.target.closest?.("[data-ownedit]"); if (b) { e.preventDefault(); ownershipDialog(b.dataset.ownedit); } });
 // one railroad (one short name) can carry several formal names over time, e.g. the D&H's canal company, the D&H Company, Railroad Corporation and Railway
 function rrPeriodsHTML(r, onDate) {
   const ps = r.periods || [];
@@ -4816,7 +4828,7 @@ function rrGuideHTML(r) {
   const owns = rrOwnersOn(r, src.date), subs = rrSubsOf(r, src.date);
   const rrBtn = id => { const x = S.railroads.find(q => q.id === id); return x ? `<button class="linkish" data-rrnav="${esc(x.id)}">${esc(rrLabel(x))}</button>` : ""; };
   return `<h2 style="margin-top:8px">${esc(rrNameOn(r, src.date) || rrLabel(r))} in ${esc(src.name)}</h2>
-    <p class="small" style="margin:0 0 6px">${owns.length ? `Owned or controlled by ${owns.map(o => rrBtn(o.rr)).join(" and ")}${owns.length > 1 ? " jointly" : ""}. ` : ""}${subs.length ? `Subsidiaries: ${subs.map(x => rrBtn(x.id)).join(", ")}. ` : ""}${S.viewOnly ? "" : `<button class="linkish" id="rgOwn" title="Owners go on the Railroad tab, under Ownership: pick the owning railroad, with dates. This railroad then shows as its subsidiary">${owns.length ? "Edit ownership" : "＋ Add an owner"}</button>`}</p>
+    <p class="small" style="margin:0 0 6px">${owns.length ? `Owned or controlled by ${owns.map(o => rrBtn(o.rr)).join(" and ")}${owns.length > 1 ? " jointly" : ""}. ` : ""}${subs.length ? `Subsidiaries: ${subs.map(x => rrBtn(x.id)).join(", ")}. ` : ""}${S.viewOnly ? "" : `<button class="linkish" data-ownedit="${esc(r.id)}" title="Pick the owning railroad, with dates. This railroad then shows as its subsidiary">${owns.length ? "Edit ownership" : "＋ Add an owner"}</button>`}</p>
     ${rrGuideNav(r, src)}
     ${carryHTML(r)}
     ${g === null ? `<p class="small muted">Loading…</p>` : S.viewOnly ? `<dl class="rrview">${RRG_FIELDS.filter(([k]) => g[k]).map(([k, label]) => `<dt>${esc(label)}</dt><dd style="white-space:pre-line">${esc(g[k])}</dd>`).join("") || `<dd class="muted">Nothing entered for this guide yet.</dd>`}</dl>`
