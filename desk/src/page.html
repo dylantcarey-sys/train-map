@@ -3007,6 +3007,7 @@ function tableDialog(existing) {
       <label class="f" id="dNewRR" hidden style="grid-column:1/-1"><span>New railroad</span><div class="row"><input id="dRRName" class="grow" placeholder="Full name, e.g. Napierville Junction Railway"><input id="dRRAb" style="width:110px" placeholder="Shown as, e.g. NJR"></div></label>
       <label class="row small" style="grid-column:1/-1;gap:6px;align-items:flex-start;margin:-2px 0 2px"><input type="checkbox" id="dHosted" ${t.hosted ? "checked" : ""}> <span>This railroad hosts other railroads' trains on this table <span class="muted">(e.g. a joint line like the New York and Long Branch, which ran PC and CNJ trains). Each train column gets its own railroad.</span></span></label>
       <label class="f"><span>Table number</span><input id="dNo" value="${esc(t.tableNo || "")}" placeholder="e.g. 1 (blank if none)" title="Leave blank when the Guide prints no number. With no name either, the table is called by its first and last stations"></label>
+      <label class="f"><span>Working no. (not printed)</span><input id="dWorkNo" value="${esc(t.workNo || "")}" placeholder="for unnumbered tables" title="Only for a railroad with several unnumbered tables: a hidden number that ties each table to its line on the railroad's guide tab. Never shown as the table's number"></label>
       <label class="f"><span>Guide page</span><input id="dPage" value="${esc(t.page || "")}" placeholder="e.g. 116"></label>
       <label class="f" style="grid-column:1/-1"><span>Table name</span><input id="dTitle" value="${esc(t.title || "")}" placeholder="e.g. Buffalo to New York"></label>
       <p class="small muted" style="grid-column:1/-1;margin:-4px 0 0">If the Guide prints one table number in separate parts (each direction, or a branch), make a table for each part with the same number and its own name.</p>
@@ -3045,7 +3046,7 @@ function tableDialog(existing) {
     readMarks();
     const cleanMarks = marks.map(m => ({ mark: m.mark.trim(), meaning: m.meaning.trim() })).filter(m => m.mark);
     LS.set("lastMarks", cleanMarks);
-    const body = { ...(existing || { rows: [] }), hosted: $("dHosted").checked, condensed: $("dCondensed").checked, marks: cleanMarks, rr, tableNo: no, page: $("dPage").value.trim(), title: $("dTitle").value.trim(), tableDateText: dt, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: $("dTz").value, basis: $("dBasis").value, notes: $("dTNotes").value, followUp: $("dTFollow").value.trim() };
+    const body = { ...(existing || { rows: [] }), hosted: $("dHosted").checked, condensed: $("dCondensed").checked, marks: cleanMarks, rr, tableNo: no, ...($("dWorkNo").value.trim() && !no ? { workNo: $("dWorkNo").value.trim() } : {}), page: $("dPage").value.trim(), title: $("dTitle").value.trim(), tableDateText: dt, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: $("dTz").value, basis: $("dBasis").value, notes: $("dTNotes").value, followUp: $("dTFollow").value.trim() };
     if (!body.followUp) delete body.followUp;
     if ($("dService").value) body.service = $("dService").value; else delete body.service;
     if (body.service === "freightPass" && $("dPassTables").value.trim()) body.passTables = $("dPassTables").value.trim(); else delete body.passTables;
@@ -3191,12 +3192,12 @@ function tablesLinesDialog(r) {
   const key = `${src.id}|${r.id}`, g0 = rrGuide.get(key) || {};
   const mine = S.tables.filter(t => t.rr === r.abbrev).sort(guideOrder);
   const sameNo = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
-  const tblFor = (no, title) => mine.find(t => sameNo(t.tableNo, no) && (!title || !t.title || sameNo(t.title, title))) || null;
+  const tblFor = (no, title, wno) => (wno && !String(no || "").trim() ? mine.find(t => !String(t.tableNo || "").trim() && sameNo(t.workNo, wno)) : null) || mine.find(t => sameNo(t.tableNo, no) && (!title || !t.title || sameNo(t.title, title))) || null;
   const lastTz = mine[mine.length - 1]?.tz || LS.get("lastTz", "") || "ET";
   const pr = rrPageRange(src.id, r);
   let fr = !!g0.freightOnly || rrFreightOn(r, src.date || "", src.id);
-  let rows = (g0.lines || []).map((l, i) => { const t = tblFor(l.tableNo, l.tableTitle); return { page: l.page || t?.page || "", no: l.tableNo || "", title: l.tableTitle || t?.title || "", service: t?.service || "", line: l.name || "", from: l.from || "", to: l.to || "", miles: l.miles || "", date: "", tz: t?.tz || lastTz, _i: i }; });
-  for (const t of mine) if (!(g0.lines || []).some(l => tblFor(l.tableNo, l.tableTitle) === t)) rows.push({ page: t.page || "", no: t.tableNo || "", title: t.title || "", service: t.service || "", line: "", from: "", to: "", miles: "", date: "", tz: t.tz || lastTz });
+  let rows = (g0.lines || []).map((l, i) => { const t = tblFor(l.tableNo, l.tableTitle, l.workNo); return { page: l.page || t?.page || "", no: l.tableNo || "", title: l.tableTitle || t?.title || "", service: t?.service || "", line: l.name || "", from: l.from || "", to: l.to || "", miles: l.miles || "", date: "", tz: t?.tz || lastTz, wno: l.workNo || t?.workNo || "", _i: i }; });
+  for (const t of mine) if (!(g0.lines || []).some(l => tblFor(l.tableNo, l.tableTitle, l.workNo) === t)) rows.push({ wno: t.workNo || "", page: t.page || "", no: t.tableNo || "", title: t.title || "", service: t.service || "", line: "", from: "", to: "", miles: "", date: "", tz: t.tz || lastTz });
   // a new row carries the page, service and zone of the row above (Dylan, Nov 27)
   const blank = prev => ({ page: prev?.page || (pr ? String(pr[0]) : ""), no: prev && /^\d+$/.test(prev.no) ? String(+prev.no + 1) : "", title: "", service: prev?.service || "", line: "", from: "", to: "", miles: "", date: "", tz: prev?.tz || lastTz });
   if (!rows.length) rows.push(blank(null));
@@ -3221,6 +3222,7 @@ function tablesLinesDialog(r) {
     }
     const old = g0.lines || [];
     const lines = u.map(x => { const e = milesExpr(x.miles); const l = { ...(x._i != null && old[x._i] ? old[x._i] : {}), tableNo: x.no, page: x.page, tableTitle: x.title, name: x.line, from: x.from, to: x.to, miles: e ? e.total : x.miles };
+      if (!String(x.no || "").trim() && x.wno) l.workNo = x.wno; else delete l.workNo;
       for (const k of ["page", "tableTitle"]) if (!l[k]) delete l[k]; return l; });
     const g = { ...(rrGuide.get(key) || g0), lines };
     if (fr) { g.freightOnly = true; delete g.noTimes; } else delete g.freightOnly;
@@ -3280,7 +3282,7 @@ function tablesLinesDialog(r) {
     document.querySelectorAll('#tlRows input[data-tlk="miles"]').forEach(el => el.addEventListener("change", () => { const e = milesExpr(el.value); if (e) { el.value = e.total; read(); status(); } }));
     document.querySelectorAll('#tlRows input[data-tlk="title"]').forEach(el => el.addEventListener("change", () => { read(); const i = +el.dataset.tl, gss = guessLine(rows[i].title);
       for (let j = i; j < rows.length && (j === i || (rows[j].no === rows[i].no && rows[j].title === rows[i].title)); j++) { const x = rows[j]; if (j === i || !x.line) for (const k of ["line", "from", "to"]) { const v = k === "line" ? gss.name : gss[k]; if (v && !x[k]) { x[k] = v; const f = document.querySelector(`#tlRows [data-tl="${j}"][data-tlk="${k}"]`); if (f) f.value = v; } } } }));
-    document.querySelectorAll("[data-tlsub]").forEach(b => b.onclick = () => { read(); const i = +b.dataset.tlsub, x = rows[i]; rows.splice(i + 1, 0, { ...blank(x), page: x.page, no: x.no, title: x.title, service: x.service, tz: x.tz }); draw({ i: i + 1, k: "line" }); });
+    document.querySelectorAll("[data-tlsub]").forEach(b => b.onclick = () => { read(); const i = +b.dataset.tlsub, x = rows[i]; rows.splice(i + 1, 0, { ...blank(x), page: x.page, no: x.no, title: x.title, service: x.service, tz: x.tz, wno: x.wno || "" }); draw({ i: i + 1, k: "line" }); });
     document.querySelectorAll("[data-tldel]").forEach(b => b.onclick = () => { read(); rows.splice(+b.dataset.tldel, 1); draw(); });
     if (focus) { const f = document.querySelector(`#tlRows [data-tl="${focus.i}"][data-tlk="${focus.k}"]`); f?.focus(); f?.select?.(); }
   }
@@ -4852,11 +4854,15 @@ function rrMapsHTML(r, g) {
       <figcaption>${S.viewOnly ? `<span class="small">${esc([m.caption, m.page && "p. " + m.page].filter(Boolean).join(" · "))}</span>` : `<input data-mp="${i}" data-mk="caption" value="${esc(m.caption || "")}" placeholder="Caption, e.g. System map" autocomplete="off" style="flex:1"><input data-mp="${i}" data-mk="page" value="${esc(m.page || "")}" placeholder="Page" autocomplete="off" style="width:4.5em"><button type="button" class="ghost danger" data-mapdel="${i}" aria-label="Remove this map">✕</button>`}</figcaption></figure>`).join("")}</div>` : `<p class="small muted" style="margin:0 0 4px">No map added for this guide. Many larger railroads print a system map at the head of their section.</p>`}
     ${canAdd ? `<button type="button" class="small-btn" id="mapAdd">＋ Add a map picture</button> <span class="small muted" id="mapMsg">A photo or scan (JPEG, PNG) or a PDF, up to 20 MB.</span><input type="file" id="mapFile" accept="image/*,application/pdf" multiple hidden>` : S.viewOnly ? "" : `<p class="small muted">Adding pictures isn't available in this view.</p>`}`;
 }
+// unnumbered tables (Dylan, Dec 13: NAR prints four): a hidden working number (table workNo, line workNo) ties a table to its line
+const tKeyOf = t => String(t?.tableNo || "").trim().toLowerCase() || (t?.workNo ? "w#" + String(t.workNo).trim().toLowerCase() : "");
+const lKeyOf = l => String(l?.tableNo || "").trim().toLowerCase() || (l?.workNo ? "w#" + String(l.workNo).trim().toLowerCase() : "");
+const tableForLine = (l, mine) => lKeyOf(l) ? mine.find(t => tKeyOf(t) === lKeyOf(l)) || null : null;
 // the railroad's lines as the Guide's section lists them: table number, miles, from/to; each can carry its stations (miles, station, city, state)
 const rrOpenLines = new Set();
 function rrLinesHTML(r, g) {
   const lines = g.lines || [], mine = S.tables.filter(t => t.rr === r.abbrev);
-  const deskT = l => l.tableNo ? mine.find(t => String(t.tableNo).trim().toLowerCase() === String(l.tableNo).trim().toLowerCase()) : null;
+  const deskT = l => tableForLine(l, mine);
   const missing = mine.filter(t => !lines.some(l => deskT(l) === t));
   const inp = (i, k, v, ph, w) => `<input data-ln="${i}" data-lk="${k}" value="${esc(v || "")}" placeholder="${esc(ph)}" autocomplete="off" style="width:${w}">`;
   return `<h2 style="margin-top:16px">Lines in ${esc(S.sources.find(x => x.id === S.sourceId)?.name || "this guide")}</h2>
@@ -4901,13 +4907,13 @@ function wireRRGuide(r) {
   const lnTb = el.querySelector(".rrlines tbody"); if (lnTb) sheetKeys(lnTb, "input[data-ln]");
   el.querySelectorAll(".lnst tbody").forEach(tb => sheetKeys(tb, "input[data-sn]"));
   if ($("lnGuess")) $("lnGuess").onclick = () => { const x = g(); let n = 0;
-    for (const l of x.lines || []) { const t = l.tableTitle || (l.tableNo ? S.tables.find(tt => tt.rr === r.abbrev && String(tt.tableNo).trim().toLowerCase() === String(l.tableNo).trim().toLowerCase())?.title : "") || ""; const gss = guessLine(t);
+    for (const l of x.lines || []) { const t = l.tableTitle || tableForLine(l, S.tables.filter(tt => tt.rr === r.abbrev))?.title || ""; const gss = guessLine(t);
       if (gss.name && !String(l.name || "").trim()) { l.name = gss.name; n++; } if (gss.from && !String(l.from || "").trim()) { l.from = gss.from; n++; } if (gss.to && !String(l.to || "").trim()) { l.to = gss.to; n++; } }
     put(x, true); notice(n ? `Filled ${n} box${n === 1 ? "" : "es"} from table names (best guess; check them).` : "Nothing to fill: the lines already have names and ends, or their tables have no names."); };
   // miles typed as a sum or subtraction become the figure on leaving the box (the working goes into the line's name if it has none); the sum line redraws
   el.querySelectorAll("[data-ln][data-lk=miles]").forEach(inp => inp.addEventListener("change", () => { const x = g(), l = x.lines[+inp.dataset.ln], e = milesExpr(inp.value); if (e) { if (!String(l.name || "").trim()) l.name = `(${inp.value.trim()})`; l.miles = e.total; } put(x); redrawKeep(); }));
   if ($("lnSum")) $("lnSum").onchange = e => { const x = g(); if (e.target.checked) x.milesFromLines = true; else delete x.milesFromLines; put(x, true); };
-  el.querySelectorAll("[data-lnsub]").forEach(b => b.onclick = () => { const x = g(), i = +b.dataset.lnsub; x.lines.splice(i + 1, 0, { tableNo: x.lines[i].tableNo || "", name: "", miles: "", from: "", to: "" }); rrOpenLines.clear(); put(x, true); setTimeout(() => $("rrPage")?.querySelector(`[data-ln="${i + 1}"][data-lk=name]`)?.focus(), 0); });
+  el.querySelectorAll("[data-lnsub]").forEach(b => b.onclick = () => { const x = g(), i = +b.dataset.lnsub; x.lines.splice(i + 1, 0, { tableNo: x.lines[i].tableNo || "", ...(x.lines[i].workNo ? { workNo: x.lines[i].workNo } : {}), name: "", miles: "", from: "", to: "" }); rrOpenLines.clear(); put(x, true); setTimeout(() => $("rrPage")?.querySelector(`[data-ln="${i + 1}"][data-lk=name]`)?.focus(), 0); });
   // redraw after leaving a box without losing the box you moved to (and what's being typed there)
   const redrawKeep = () => setTimeout(() => { const a = document.activeElement, ln = a?.dataset?.ln, lk = a?.dataset?.lk, v = a?.value, pos = a?.selectionStart;
     renderRailroads().then?.(() => { if (ln == null) return; const f = $("rrPage")?.querySelector(`[data-ln="${ln}"][data-lk="${lk}"]`); if (f) { f.value = v; f.focus(); try { f.setSelectionRange(pos, pos); } catch {} } }); }, 0);
@@ -4945,8 +4951,12 @@ function wireRRGuide(r) {
   const ends = t => { const rows = (t.rows || []).filter(q => !q.divider && q.stationId); const nm = q => q ? stName(q.stationId) : ""; const mi = Math.max(0, ...rows.map(q => parseFloat(String(q.miles || "").replace(/,/g, "")) || 0)); return { from: nm(rows[0]), to: nm(rows[rows.length - 1]), miles: mi ? String(mi) : "" }; };
   if ($("lnFill")) $("lnFill").onclick = () => {
     const x = g(), mine = S.tables.filter(t => t.rr === r.abbrev);
-    for (const t of mine) if (!x.lines.some(l => String(l.tableNo || "").trim().toLowerCase() === String(t.tableNo || "").trim().toLowerCase())) x.lines.push({ tableNo: String(t.tableNo || ""), ...ends(t) });
-    x.lines.sort((a, b) => Core.tableNoSort ? Core.tableNoSort(a.tableNo || "~", b.tableNo || "~") : 0); put(x, true);
+    // unnumbered tables with no working number each get the next one (in Guide order), so they don't collapse into one line
+    const un = mine.filter(t => !String(t.tableNo || "").trim()).sort(guideOrder);
+    if (un.length > 1) { let n = Math.max(0, ...un.map(t => parseInt(t.workNo) || 0)); for (const t of un) if (!t.workNo) { t.workNo = String(++n); const { id, ...b } = t; S.db.doc(`${tablesPath()}/${id}`).set(b).catch(() => notice("Couldn't save a table's working number.")); } }
+    for (const t of mine) if (!x.lines.some(l => tKeyOf(t) && lKeyOf(l) === tKeyOf(t))) x.lines.push({ tableNo: String(t.tableNo || ""), ...(t.workNo && !String(t.tableNo || "").trim() ? { workNo: String(t.workNo) } : {}), ...ends(t) });
+    const sk = l => l.tableNo || (l.workNo ? "~" + String(l.workNo).padStart(4, "0") : "~~");
+    x.lines.sort((a, b) => Core.tableNoSort ? Core.tableNoSort(sk(a), sk(b)) : 0); put(x, true);
   };
   el.querySelectorAll("[data-lndel]").forEach(b => b.onclick = () => { const i = +b.dataset.lndel, l = g().lines[i], go = () => { const x = g(); x.lines.splice(i, 1); rrOpenLines.clear(); put(x, true); };
     if ((l.stations || []).length) dialog(`<h2>Remove this line?</h2><p>${esc([l.tableNo && "Table " + l.tableNo, [l.from, l.to].filter(Boolean).join(" – ")].filter(Boolean).join(": ") || "This line")} has ${l.stations.length} station${l.stations.length === 1 ? "" : "s"} listed. They go with it.</p>`, "Remove", () => { setTimeout(go, 0); }); else go(); });
@@ -4955,7 +4965,7 @@ function wireRRGuide(r) {
   el.querySelectorAll("[data-sadd]").forEach(b => b.onclick = () => { const x = g(), l = x.lines[+b.dataset.sadd]; (l.stations ||= []).push({ miles: "", name: "", city: "", state: "" }); put(x, true); });
   el.querySelectorAll("[data-sdel]").forEach(b => b.onclick = () => { const x = g(); x.lines[+b.dataset.sdel].stations.splice(+b.dataset.sj, 1); put(x, true); });
   el.querySelectorAll("[data-sfrom]").forEach(b => b.onclick = () => {
-    const x = g(), l = x.lines[+b.dataset.sfrom], t = S.tables.find(q => q.rr === r.abbrev && String(q.tableNo).trim().toLowerCase() === String(l.tableNo).trim().toLowerCase()); if (!t) return;
+    const x = g(), l = x.lines[+b.dataset.sfrom], t = tableForLine(l, S.tables.filter(q => q.rr === r.abbrev)); if (!t) return;
     const seen = new Set(), add = (t.rows || []).filter(q => !q.divider && q.stationId && !seen.has(q.stationId + "|" + (q.miles || "")) && seen.add(q.stationId + "|" + (q.miles || ""))).map(q => { const st = S.stById.get(q.stationId); return { miles: String(q.miles || ""), name: st?.name || q.stationId, city: st?.town || "", state: st?.state || "", stationId: q.stationId }; });
     const go = () => { l.stations = add; put(x, true); };
     if ((l.stations || []).length) dialog(`<h2>Replace the stations?</h2><p>Replace the ${l.stations.length} stations listed with the ${add.length} on ${esc(tlab(t))}?</p>`, "Replace", () => { setTimeout(go, 0); }); else go();
