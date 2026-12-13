@@ -4836,7 +4836,9 @@ async function renderRailroads() {
   // guide tab → Railroad tab's Ownership section (Dylan, Dec 4: it was hard to find)
   if ($("rgOwn")) $("rgOwn").onclick = () => { LS.set("rrTab", "rr"); renderRailroads(); setTimeout(() => { const h = [...($("rrPage")?.querySelectorAll("h2") || [])].find(x => x.textContent.trim() === "Ownership"); h?.scrollIntoView?.({ block: "start", behavior: "smooth" }); if (!(S.railroads.find(x => x.id === rrSel)?.owners || []).length) $("owAdd")?.click(); }, 50); };
   el.querySelectorAll("[data-rrnav]").forEach(b => b.onclick = () => { rrSel = b.dataset.rrnav; LS.set("rrSel", rrSel); LS.set("rrTab", "g:" + S.sourceId); renderRailroads(); $("rrPage")?.scrollIntoView?.({ block: "start" }); });
-  wireRRGuide(r);
+  // (Dylan, Dec 13: on some railroads with an owner entered, nothing on the Railroad tab saved: no "Saving…", ✕ and ＋ Add an owner dead,
+  // not reproduced here.) A failure while wiring the guide tab no longer stops the Railroad tab's own controls being wired; it says what failed.
+  try { wireRRGuide(r); } catch (e) { console.error(e); notice(`The guide tab for this railroad hit an error while loading (${esc(e?.message || String(e))}). The Railroad tab still saves; please tell Claude this message.`); }
   $("rrFind").oninput = e => { rrListFind = e.target.value; const q = e.target.value.toLowerCase(); el.querySelectorAll("#rrList li").forEach(li => li.hidden = q && !li.textContent.toLowerCase().includes(q)); };
   $("rrAdd").onclick = () => dialog(`<h2>Add a railroad</h2><div class="fields"><label class="f" style="grid-column:1/-1"><span>Business name</span><input id="dRRName2" placeholder="e.g. Napierville Junction Railway"></label><label class="f"><span>Code on tables</span><input id="dRRAb2" placeholder="e.g. NJ"></label></div>`, "Add", async () => {
     const name = $("dRRName2").value.trim(), ab = $("dRRAb2").value.trim(); if (!name || !ab) return "Give it a full name and a short name.";
