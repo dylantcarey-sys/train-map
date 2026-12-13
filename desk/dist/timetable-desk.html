@@ -5319,7 +5319,8 @@ function rrMapsHTML(r, g) {
 // unnumbered tables (Dylan, Dec 13: NAR prints four): a hidden working number (table workNo, line workNo) ties a table to its line
 const tKeyOf = t => String(t?.tableNo || "").trim().toLowerCase() || (t?.workNo ? "w#" + String(t.workNo).trim().toLowerCase() : "");
 const lKeyOf = l => String(l?.tableNo || "").trim().toLowerCase() || (l?.workNo ? "w#" + String(l.workNo).trim().toLowerCase() : "");
-const tableForLine = (l, mine) => lKeyOf(l) ? mine.find(t => tKeyOf(t) === lKeyOf(l)) || null : null;
+// a line with no number goes with the railroad's only unnumbered table, if it has just one (ACR Sault Ste. Marie–Hearst)
+const tableForLine = (l, mine) => { if (lKeyOf(l)) return mine.find(t => tKeyOf(t) === lKeyOf(l)) || null; const un = mine.filter(t => !tKeyOf(t)); return un.length === 1 ? un[0] : null; };
 // the railroad's lines as the Guide's section lists them: table number, miles, from/to; each can carry its stations (miles, station, city, state)
 const rrOpenLines = new Set();
 function rrLinesHTML(r, g) {
