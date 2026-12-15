@@ -359,12 +359,15 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     } catch (err) { status("Couldn't load the timetable: " + esc(err.message || String(err)) + ". <a href=\"index.html?full\">Open the full map</a>.", "warn"); return false; }
   }
 
+  // Official Guides and railroads' own timetables (the Desk names every guide "Official Guide Mon YYYY")
+  const isGuide = name => /^Official Guide\b/.test(String(name));
+
   // ---------- timetable ----------
   function setRows(rows, note) {
     S.rows = rows; S.allTrips = C.tripsFromExport(rows);
     const sources = [...new Map(S.allTrips.map(t => [t.source, t.sourceDate])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     S.sourceList = sources;
-    if (!sources.some(([s]) => s === S.source)) S.source = (sources.find(([s]) => !/\(GTFS\)|^Modern trains/.test(s)) || sources[sources.length - 1] || [""])[0];
+    if (!sources.some(([s]) => s === S.source)) S.source = (sources.find(([s]) => isGuide(s)) || sources.find(([s]) => !/\(GTFS\)|^Modern trains/.test(s)) || sources[sources.length - 1] || [""])[0];
     fillSources();
     $("dataNote").innerHTML = note;
     if (!S.dateSource || S.dateSource !== S.source) dateForSource();
@@ -383,7 +386,9 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     const list = S.sourceList || [], modern = list.filter(([s]) => /\(GTFS\)/.test(s));
     const hist = LITE && S.guides ? S.guides.map(g => [g.source, g.sourceDate]) : list.filter(([s]) => !/\(GTFS\)/.test(s));
     const opt = s => `<option value="${esc(s)}">${esc(s)}</option>`;
-    let h = hist.map(([s]) => opt(s)).join("") || `<option value="">(no trains yet)</option>`;
+    const tts = hist.filter(([s]) => !isGuide(s));
+    let h = !hist.length ? `<option value="">(no trains yet)</option>` : !tts.length ? hist.map(([s]) => opt(s)).join("")
+      : `<optgroup label="Official Guides">${hist.filter(([s]) => isGuide(s)).map(([s]) => opt(s)).join("")}</optgroup><optgroup label="Railroad timetables">${tts.map(([s]) => opt(s)).join("")}</optgroup>`;
     const td = typeof gtfsMan !== "undefined" ? gtfsMan?.today : null;
     if (modern.length || td) h += `<optgroup label="Today's railroads">` + modern.map(([s]) => opt(s)).join("") + (td && !modern.some(([s]) => s.startsWith("Modern trains")) ? `<option value="modern">Modern trains, week of ${esc(td.weekText)} · ${td.railroads} railroads</option>` : "") + `</optgroup>`;
     $("selSource").innerHTML = h; $("selSource").value = S.source;
@@ -890,10 +895,21 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   function openStart(step) {
     const B = $("startBody");
     $("start").classList.add("on"); $("start").scrollTop = 0;
-    if (step === "guide" || !S.trips?.length) {
-      B.innerHTML = `<h1>Historic Passenger Train Map</h1><div class="sub">Passenger trains from the Official Guide, moving along the lines they ran on.</div>
-        <h2>Pick a timetable</h2>${(S.guides || []).map(g => `<button class="pick" data-guide="${esc(g.source)}"><span>${esc(g.source)}<small>${g.trains} trains</small></span></button>`).join("")}
-        <div class="hint" style="margin-top:14px"><a href="index.html?full">Open the full map</a> (slower on phones)</div>`;
+    if (step === "guide" || step === "kind" || !S.trips?.length) {
+      const all = S.guides || [], kinds = { guide: all.filter(g => isGuide(g.source)), timetable: all.filter(g => !isGuide(g.source)) };
+      const head = `<h1>Historic Passenger Train Map</h1><div class="sub">Passenger trains from the Official Guide and the railroads' own timetables, moving along the lines they ran on.</div>`;
+      const foot = `<div class="hint" style="margin-top:14px"><a href="index.html?full">Open the full map</a> (slower on phones)</div>`;
+      // both kinds: choose the kind first (an earlier choice is kept when coming back with "‹ Timetables")
+      if (kinds.guide.length && kinds.timetable.length && (step === "kind" || !S.kindPick)) {
+        B.innerHTML = head + `<h2>Start with</h2><button class="pick main" data-kind="guide"><span>Official Guide<small>${kinds.guide.length} issue${kinds.guide.length > 1 ? "s" : ""}: every railroad's passenger trains</small></span></button>
+          <button class="pick main" data-kind="timetable"><span>Railroad timetable<small>${kinds.timetable.length} timetable${kinds.timetable.length > 1 ? "s" : ""} published by the railroads themselves</small></span></button>` + foot;
+        B.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => { S.kindPick = b.dataset.kind; openStart("guide"); });
+        return;
+      }
+      const list = kinds.guide.length && kinds.timetable.length ? kinds[S.kindPick] : all;
+      const back = kinds.guide.length && kinds.timetable.length ? `<button class="linkish back" id="stKinds">‹ Official Guide or railroad timetable</button>` : "";
+      B.innerHTML = back + head + `<h2>Pick ${S.kindPick === "timetable" ? "a railroad timetable" : kinds.timetable.length ? "an Official Guide" : "a timetable"}</h2>${list.map(g => `<button class="pick" data-guide="${esc(g.source)}"><span>${esc(g.source)}<small>${g.trains} trains</small></span></button>`).join("")}` + foot;
+      if ($("stKinds")) $("stKinds").onclick = () => openStart("kind");
       B.querySelectorAll("[data-guide]").forEach(b => b.onclick = async () => {
         b.disabled = true; b.querySelector("small").textContent = "Loading…";
         try { await loadGuide(b.dataset.guide); } catch (err) { b.disabled = false; b.querySelector("small").textContent = "Couldn't load it: " + (err.message || err); return; }
@@ -903,7 +919,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     }
     const st = rrStats(), runs = namedRuns();
     const rrBtn = o => `<button class="pick" data-rr="${esc(o.rr)}"><span class="sw" style="background:${S.colors.get(o.rr)}"></span><span>${esc(o.name)}</span><span class="n">${o.n} train${o.n > 1 ? "s" : ""}</span></button>`;
-    B.innerHTML = `<button class="linkish back" id="stGuides">‹ Timetables</button><h1>${esc(S.source)}</h1>
+    B.innerHTML = `<button class="linkish back" id="stGuides">‹ Back to the list</button><h1>${esc(S.source)}</h1>
       <h2>Find a named train</h2><input type="search" id="stSearch" placeholder="Empire Builder, Southern Crescent…" autocomplete="off"><div id="stRuns"></div>
       <h2>Or show a railroad</h2>
       <button class="pick main" id="stNear"><span>Major railroads near me</span></button>
