@@ -36,6 +36,9 @@ function simplify(pts, tol) {
 }
 const LINE_TOL = 0.00012;   // degrees (about 10 m north-south): the lines as drawn
 const ROUTE_TOL = 15;       // metres (Web Mercator): a train's route
+const LITE_TOL = 30;        // metres: routes in the light version's guide files (phones)
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const csvCell = v => { v = v == null ? "" : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 
 // ---- the timetable built into the map page ----
 function embedded(html) {
@@ -115,7 +118,9 @@ async function layers() {
   const stations = new Map(stationsP.map(([id, name, town, state, label, tz, x, y]) => [id, { id, name, town, state, label: label || name || id, tz, lon: x / 1e5, lat: y / 1e5 }]));
 
   let net = null; const getNet = () => net || (net = (console.log("building the rail network…"), C.buildNetwork(lines)));
-  const routes = new Map(); const report = [];
+  const routes = new Map(); const report = []; const guides = [];
+  const header = rows.length ? Object.keys(rows[0]) : [];
+  fs.mkdirSync(outDir, { recursive: true });
   const sources = [...new Map(C.tripsFromExport(rows).map(t => [t.source, t.sourceDate])).entries()].filter(([s]) => !/\(GTFS\)|^Modern trains/.test(s));
   for (const [source, sourceDate] of sources) {
     const t1 = Date.now();
@@ -126,6 +131,17 @@ async function layers() {
     const res = C.prepareTrips(trips, stations, getNet, C.lineFactorFor(lines, sf), { seed });
     for (const [k, g] of res.legCache) if (!g.seeded) routes.set(seedKey + "#" + k, C.packLeg({ ...g, pts: simplify(g.pts, ROUTE_TOL) }));
     const gaps = res.legs.filter(g => g.straight).length;
+    // the light version's file for this guide: its rows, the stations they use and its routes (thinned more)
+    const gRows = rows.filter(r => r.source === source);
+    const sids = new Set(); for (const r of gRows) { sids.add(r.station_id); for (const v of String(r.via || "").split(/[;,]/)) if (v.trim()) sids.add(v.trim()); }
+    const gShapes = [], gIx = new Map(), gRoutes = [];
+    for (const [k, g] of res.legCache) { const d = C.packLeg({ ...g, pts: simplify(g.pts, LITE_TOL) }); const sk = d.d.join(","); let i = gIx.get(sk); if (i == null) { i = gShapes.length; gShapes.push(d.d); gIx.set(sk, i); } const { d: _d, ...rest } = d; gRoutes.push([seedKey + "#" + k, { ...rest, g: i }]); }
+    const gFile = slug(source) + ".json";
+    const gText = JSON.stringify({ source, sourceDate, built: new Date().toISOString(), exported, key, lineFields: fields,
+      csv: [header.map(csvCell).join(","), ...gRows.map(r => header.map(h => csvCell(r[h])).join(","))].join("\n"),
+      stations: stationsP.filter(x => sids.has(x[0])), shapes: gShapes, routes: gRoutes });
+    fs.writeFileSync(path.join(outDir, gFile), gText);
+    guides.push({ source, sourceDate, file: gFile, trains: res.trips.length, bytes: gText.length, gzipBytes: zlib.gzipSync(gText).length });
     report.push(`${source}: ${res.trips.length} trains, ${res.legs.length} route pieces (${gaps} straight-line gaps, ${res.missing.length} stations not on the layer) in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
     console.log(report[report.length - 1]);
   }
@@ -134,11 +150,11 @@ async function layers() {
   const shapes = [], shapeIx = new Map();
   const routesOut = [...routes].map(([k, leg]) => { const sk = leg.d.join(","); let i = shapeIx.get(sk); if (i == null) { i = shapes.length; shapes.push(leg.d); shapeIx.set(sk, i); } const { d, ...rest } = leg; return [k, { ...rest, g: i }]; });
   const pack = { key, built: new Date().toISOString(), exported, lines: { fields, features: packedLines }, stations: stationsP, shapes, routes: routesOut };
-  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, "guides.json"), JSON.stringify({ built: pack.built, exported, guides }, null, 1));
   const text = JSON.stringify(pack);
   fs.writeFileSync(path.join(outDir, "geo-pack.json"), text);
   const gz = zlib.gzipSync(text, { level: 9 }).length;
-  const info = { key, built: pack.built, exported, code: codeHash, lines: packedLines.length, stations: stationsP.length, routes: routes.size, shapes: shapes.length, bytes: text.length, gzipBytes: gz, sources: report, seconds: Math.round((Date.now() - t0) / 1000) };
+  const info = { key, built: pack.built, exported, code: codeHash, lines: packedLines.length, stations: stationsP.length, routes: routes.size, shapes: shapes.length, bytes: text.length, gzipBytes: gz, guides, sources: report, seconds: Math.round((Date.now() - t0) / 1000) };
   fs.writeFileSync(path.join(outDir, "geo-pack-info.json"), JSON.stringify(info, null, 1));
   if (process.env.GITHUB_OUTPUT) fs.writeFileSync(process.env.GITHUB_OUTPUT, "changed=true\n", { flag: "a" });
   console.log(`geo-pack.json: ${(text.length / 1e6).toFixed(1)} MB (${(gz / 1e6).toFixed(1)} MB gzipped), ${routes.size} route pieces, ${info.seconds} s in all`);

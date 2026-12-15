@@ -1,6 +1,7 @@
 name: Work out map routes
 # Routes every train in index.html along the ArcGIS rail lines ahead of time and publishes the result
-# (geo-pack.json) on the map-data branch, so the map doesn't download every line and route each train in the browser.
+# (geo-pack.json, plus one file per guide for the light phone version) on the map-data branch, so the map doesn't
+# download every line and route each train in the browser. Also keeps m.html (the light version) in step with index.html.
 # Runs when the map or its routing code changes, every morning (it stops early if the layers haven't been edited),
 # and by hand from the Actions tab ("Run workflow").
 on:
@@ -35,6 +36,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Make the light version (m.html) from index.html
+        run: |
+          node scripts/build_light_page.js index.html m.html
+          if ! git diff --quiet -- m.html || [ -n "$(git status --porcelain -- m.html)" ]; then
+            git config user.name "github-actions"
+            git config user.email "actions@users.noreply.github.com"
+            git add m.html
+            git commit -q -m "m.html: light version made from index.html"
+            git push -q origin HEAD:${GITHUB_REF_NAME}
+          fi
       - name: Work out the routes
         id: build
         env:
