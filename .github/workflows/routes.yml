@@ -1,0 +1,58 @@
+name: Work out map routes
+# Routes every train in index.html along the ArcGIS rail lines ahead of time and publishes the result
+# (geo-pack.json) on the map-data branch, so the map doesn't download every line and route each train in the browser.
+# Runs when the map or its routing code changes, every morning (it stops early if the layers haven't been edited),
+# and by hand from the Actions tab ("Run workflow").
+on:
+  push:
+    branches: [main, map-prebuilt-routes]
+    paths: [index.html, desk/map-template/core.js, scripts/build_routes.js, .github/workflows/routes.yml]
+  schedule:
+    - cron: "41 8 * * *"   # about 3:41 / 4:41 am Eastern
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if nothing seems to have changed"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: map-routes
+  cancel-in-progress: false
+jobs:
+  routes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bring back the last run's info (to skip when nothing changed)
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: map-data
+          path: prev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Work out the routes
+        id: build
+        env:
+          PREV_INFO: prev/geo-pack-info.json
+          FORCE: ${{ github.event.inputs.force == 'true' && '1' || '' }}
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: node scripts/build_routes.js index.html out
+      - name: Publish to the map-data branch (replaced each time so the repo stays small)
+        if: steps.build.outputs.changed == 'true'
+        run: |
+          cd out
+          git init -q -b map-data
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add .
+          git commit -q -m "Map routes $(date -u +%F) from ${GITHUB_REF_NAME}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" map-data
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f out/geo-pack-info.json ]; then echo '```' >> $GITHUB_STEP_SUMMARY; cat out/geo-pack-info.json >> $GITHUB_STEP_SUMMARY; echo '```' >> $GITHUB_STEP_SUMMARY; else echo "Nothing changed; the routes on map-data are current." >> $GITHUB_STEP_SUMMARY; fi

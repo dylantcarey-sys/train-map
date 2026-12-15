@@ -202,6 +202,8 @@ const EMBEDDED = { exported: "/*EXPORTED*/", csv: /*CSV*/, railroads: (() => { t
 <script>
 const LINES_URL = "https://services8.arcgis.com/rd2DawKbk2tfv3gN/arcgis/rest/services/Historic_Passenger_Lines/FeatureServer/0";
 const STATIONS_URL = "https://services8.arcgis.com/rd2DawKbk2tfv3gN/arcgis/rest/services/Historic_Passenger_Stations/FeatureServer/0";
+// lines, stations and every train's route, worked out ahead of time by the "Work out map routes" GitHub Action (scripts/build_routes.js)
+const PACK_URL = "https://raw.githubusercontent.com/dylantcarey-sys/train-map/map-data/geo-pack.json";
 
 require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/GraphicsLayer", "esri/layers/FeatureLayer", "esri/geometry/Point", "esri/geometry/Polyline", "esri/geometry/Extent", "esri/core/reactiveUtils"],
 (EsriMap, MapView, Graphic, GraphicsLayer, FeatureLayer, Point, Polyline, Extent, reactiveUtils) => {
@@ -231,6 +233,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
 
   const S = { lines: [], lineFields: [], stations: new Map(), allTrips: [], trips: [], net: null, colors: new Map(), graphics: new Map(), t: 480, playing: false, selected: null, rrOff: new Set(), source: "", day: "1", rows: [], exported: EMBEDDED.exported };
 
+  window.__mapHook = () => S;   // for tests
   const status = (html, kind = "ok", append = false) => { const d = `<div class="msg ${kind}">${html}</div>`; $("status").innerHTML = append ? $("status").innerHTML + d : d; };
 
   // ---------- load ArcGIS layers (paged queries) ----------
@@ -253,14 +256,26 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction("kv", mode), st = t.objectStore("kv"), q = fn(st); t.oncomplete = () => res(q?.result); t.onerror = () => rej(t.error); }));
     return { get: k => tx("readonly", st => st.get(k)).catch(() => undefined), set: (k, v) => tx("readwrite", st => st.put(v, k)).catch(() => {}), del: k => tx("readwrite", st => st.delete(k)).catch(() => {}) }; })();
   const lastEdit = url => fetch(url + "?f=json").then(r => r.json()).then(j => String(j.editingInfo?.lastEditDate || j.editingInfo?.dataLastEditDate || "")).catch(() => "");
+  // the prebuilt file: lines (coordinates x 100,000 as differences), stations, routes
+  const loadPack = () => fetch(PACK_URL, { cache: "no-cache" }).then(r => r.ok ? r.json() : null).then(j => j && j.key && j.lines ? j : null).catch(() => null);
+  function fromPack(pk) {
+    const L = { fields: pk.lines.fields, features: pk.lines.features.map(([attributes, d]) => ({ attributes, geometry: { paths: d.map(path => { const out = []; let x = 0, y = 0; for (let k = 0; k < path.length; k += 2) { x += path[k]; y += path[k + 1]; out.push([x / 1e5, y / 1e5]); } return out; }) } })) };
+    const St = { fields: [], features: pk.stations.map(([StationID, Name, Town, State, StationLabel, TZ, x, y]) => ({ attributes: { StationID, Name, Town, State, StationLabel, TZ }, geometry: { x: x / 1e5, y: y / 1e5 } })) };
+    return { L, St };
+  }
   async function loadGeo() {
     const t0 = performance.now();
+    const packP = S.noCache ? Promise.resolve(null) : loadPack();
     const [eL, eS] = await Promise.all([lastEdit(LINES_URL), lastEdit(STATIONS_URL)]);
     S.geoKey = eL && eS ? `geo|${eL}|${eS}` : "";
     let cached = S.geoKey && !S.noCache ? await idb.get("geo") : null;
     if (cached && cached.key !== S.geoKey) cached = null;
+    const pack = await packP;
+    // the prebuilt file is used when it was made from the layers as they are now (or ArcGIS can't be asked)
+    const packOk = pack && (pack.key === S.geoKey || !S.geoKey);
     let L, St;
     if (cached) { ({ L, St } = cached); S.fromCache = true; }
+    else if (packOk) { ({ L, St } = fromPack(pack)); S.fromPack = pack.built || true; if (!S.geoKey) S.geoKey = pack.key; if (S.geoKey) { idb.set("geo", { key: S.geoKey, L, St }); idb.del("routes"); } }
     else {
       [L, St] = await Promise.all([
         queryAll(LINES_URL, { outFields: "*", returnGeometry: true, geometryPrecision: 6 }),
@@ -276,17 +291,16 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     // the network is only built when a route has to be found (on a first visit, or for new trains)
     S.getNet = () => S.net || (S.net = C.buildNetwork(S.lines));
     S.routeSeed = new Map();
-    if (S.geoKey && !S.noCache) { const r = await idb.get("routes"); if (r && r.key === S.geoKey) S.routeSeed = new Map(r.legs.map(([k, g]) => [k, unpackGeom(g)])); }
+    if (packOk && pack.routes) { for (const [k, g] of pack.routes) S.routeSeed.set(k, C.unpackLeg(g)); S.packRoutes = pack.routes.length; }
+    if (S.geoKey && !S.noCache) { const r = await idb.get("routes"); if (r && r.key === S.geoKey) for (const [k, g] of r.legs) if (!S.routeSeed.has(k)) S.routeSeed.set(k, C.unpackLeg(g)); }
   }
   // routes are saved small: points rounded to the metre, without the running totals (worked out again on load)
-  const packGeom = g => ({ p: g.pts.flatMap(q => [Math.round(q[0]), Math.round(q[1])]), straight: g.straight, used: g.used, long: g.long, why: g.why, fix: g.fix, at: g.at, snap: g.snap, fromName: g.fromName, toName: g.toName });
-  function unpackGeom(g) { const pts = []; for (let k = 0; k < g.p.length; k += 2) pts.push([g.p[k], g.p[k + 1]]); const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1])); return { ...g, pts, cum, len: cum[cum.length - 1] }; }
   let saveTimer = null;
   function saveRoutes(legCache) {
     if (!S.geoKey || S.noCache) return;
-    const fresh = [...legCache.entries()].filter(([, g]) => !g.seeded); if (!fresh.length) return;
+    const fresh = [...legCache.entries()].filter(([, g]) => !g.seeded); S.freshLegs = fresh.length; if (!fresh.length) return;
     for (const [k, g] of fresh) { S.routeSeed.set(k, g); g.seeded = true; }
-    clearTimeout(saveTimer); saveTimer = setTimeout(() => idb.set("routes", { key: S.geoKey, legs: [...S.routeSeed.entries()].map(([k, g]) => [k, packGeom(g)]) }), 1500);
+    clearTimeout(saveTimer); saveTimer = setTimeout(() => idb.set("routes", { key: S.geoKey, legs: [...S.routeSeed.entries()].map(([k, g]) => [k, C.packLeg(g)]) }), 1500);
   }
 
   // ---------- timetable ----------
@@ -325,7 +339,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     const sf = C.servedField(S.lineFields, date); S.servedField = sf?.name || null;
     // prefer lines the train's own railroad served at this date, then any passenger line, then the rest
     // lines picked for a train in the Timetable Desk come first, then lines its railroad served at this date, then any passenger line
-    const lineFactor = (rrName, rr, t) => { const pick = new Set((t?.lineNames || []).map(n => n.toLowerCase())); return li => { const ln = S.lines[li], sv = lineServed(ln, S.servedField); if (pick.size) return pick.has(String(ln.attrs.Name || "").toLowerCase()) ? 1 : C.servedBy(sv, rrName, rr) ? 2.5 : sv ? 4 : 6; return C.servedBy(sv, rrName, rr) ? 1 : sv ? 2.2 : 4; }; };
+    const lineFactor = C.lineFactorFor(S.lines, S.servedField);
     const modern = S.source === S.modernSource;
     const routeT0 = performance.now();
     // saved routes are per "Served by" field, since that steers which lines a train prefers
@@ -363,7 +377,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     if (modern) status(`${S.trips.length} trains from ${new Set(S.trips.map(t => t.rr)).size} railroads, each drawn along its railroad\'s own published track. Trains run on the days shown; pick a day of the week above.`);
     else status(`${S.trips.length} trains from ${esc(S.source || "the timetable")}. ${res.legs.length - gaps.length} of ${res.legs.length} segments follow the rail lines${S.servedField ? `, preferring lines each railroad served (${esc(sf.alias || sf.name)})` : ""}.`);
     notes.forEach(n => status(n, "warn", true));
-    if (!modern && S.geoKey) status(`Loaded in ${((S.loadMs + S.routeMs) / 1000).toFixed(1)} s${S.fromCache ? " using the lines, stations and routes saved in this browser" : ""}. <button type="button" class="linkish" id="btnFreshGeo">Reload the lines and stations from ArcGIS</button>`, "", true);
+    if (!modern && S.geoKey) status(`Loaded in ${((S.loadMs + S.routeMs) / 1000).toFixed(1)} s${S.fromCache ? " using the lines, stations and routes saved in this browser" : S.fromPack ? ` using the routes worked out ahead of time${typeof S.fromPack === "string" ? " (" + esc(new Date(S.fromPack).toLocaleString()) + ")" : ""}` : ""}${S.freshLegs ? ` (${S.freshLegs} new route piece${S.freshLegs > 1 ? "s" : ""} worked out here)` : ""}. <button type="button" class="linkish" id="btnFreshGeo">Reload the lines and stations from ArcGIS</button>`, "", true);
     const fb = $("btnFreshGeo"); if (fb) fb.onclick = async () => { S.noCache = true; await idb.del("geo"); await idb.del("routes"); location.reload(); };
   }
 

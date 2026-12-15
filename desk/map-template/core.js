@@ -321,6 +321,26 @@ const MapCore = (() => {
 
   // stations: Map StationID -> {lon, lat, name}; lineFactor(rrName, rr) -> (lineIndex) -> factor
   // net: the rail network, or a function that builds it (only called when a leg isn't in opts.seed, the routes saved from last time)
+  // how strongly a train prefers each line (lower = preferred): lines picked for it in the Timetable Desk, then lines its railroad
+  // served at this date ("Served by" field), then any passenger line. Shared by the map and the routes job (scripts/build_routes.js).
+  function lineFactorFor(lines, field) {
+    const sv = ln => field ? String(ln.attrs[field] || "").trim() : "";
+    return (rrName, rr, t) => { const pick = new Set((t?.lineNames || []).map(n => n.toLowerCase())); return li => { const ln = lines[li], s = sv(ln); if (pick.size) return pick.has(String(ln.attrs.Name || "").toLowerCase()) ? 1 : servedBy(s, rrName, rr) ? 2.5 : s ? 4 : 6; return servedBy(s, rrName, rr) ? 1 : s ? 2.2 : 4; }; };
+  }
+  // a station-to-station route, kept small: points rounded to the metre and stored as differences
+  function packLeg(g) {
+    const p = []; let x = 0, y = 0; for (const q of g.pts) { const a = Math.round(q[0]), b = Math.round(q[1]); p.push(a - x, b - y); x = a; y = b; }
+    const o = { d: p }; for (const k of ["straight", "long", "why", "fix", "at", "snap", "fromName", "toName"]) if (g[k]) o[k] = g[k];
+    if (g.used?.length) o.used = g.used; return o;
+  }
+  function unpackLeg(o) {
+    const pts = []; let x = 0, y = 0;
+    if (o.d) for (let k = 0; k < o.d.length; k += 2) { x += o.d[k]; y += o.d[k + 1]; pts.push([x, y]); }
+    else if (o.p) for (let k = 0; k < o.p.length; k += 2) pts.push([o.p[k], o.p[k + 1]]);   // older saved form
+    const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+    return { straight: false, long: false, why: "", fix: "", at: null, snap: "", used: [], ...o, d: undefined, p: undefined, pts, cum, len: cum[cum.length - 1] };
+  }
+
   function prepareTrips(trips, stations, netArg, lineFactor, opts = {}) {
     const maxSnap = opts.maxSnap ?? 3000;
     let netBuilt = typeof netArg === "function" ? null : netArg;
@@ -545,6 +565,6 @@ const MapCore = (() => {
     }
     return { rows, source, trains: groups.size, range: gtfsRange(t), feedVersion: fi?.feed_version || "" };
   }
-  return { parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
+  return { lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
 })();
 if (typeof module !== "undefined") module.exports = MapCore;
