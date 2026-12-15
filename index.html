@@ -97,12 +97,29 @@
     .esri-ui-top-left { top:44px !important; }
   }
   @media (min-width: 761px) { #panel .closeSheet, .phoneOnly { display:none !important; } }
+  /* light version: the menu that opens first (pick a timetable, then a railroad or a named train) */
+  #start { position:fixed; inset:0; z-index:30; background:#fff; overflow-y:auto; -webkit-overflow-scrolling:touch; display:none; }
+  #start.on { display:block; }
+  #start .wrap { max-width:560px; margin:0 auto; padding:16px 16px calc(28px + env(safe-area-inset-bottom)); }
+  #start h1 { font-size:20px; margin:4px 0 2px; }
+  #start h2 { font-size:15px; margin:18px 0 6px; }
+  #start .pick { display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:11px 12px; margin:6px 0; border:1px solid var(--line); border-radius:10px; background:#fff; font-size:15px; min-height:48px; }
+  #start .pick .sw { width:14px; height:14px; }
+  #start .pick .n { margin-left:auto; color:var(--muted); font-size:12.5px; white-space:nowrap; }
+  #start .pick small { display:block; color:var(--muted); font-size:12.5px; font-weight:400; }
+  #start .pick.main { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
+  #start .pick.main .n { color:#e8f3ec; }
+  #start input[type=search] { font-size:16px; min-height:44px; padding:8px 12px; border-radius:10px; }
+  #start details { border:none; background:none; margin:12px 0 0; }
+  #start summary { padding:8px 0; color:var(--accent); }
+  #start .back { margin:0 0 6px; }
   ul.issues { margin:4px 0 0; padding-left:18px; max-height:240px; overflow:auto; }
   ul.issues li { margin:3px 0; }
   .muted { color:#5b6670; }
 </style>
 </head>
 <body>
+<div id="start" role="dialog" aria-label="Choose what to show"><div class="wrap" id="startBody"></div></div>
 <div id="app">
   <aside id="panel">
     <button class="closeSheet" id="closeSheet">Show the map ▸</button>
@@ -905,9 +922,10 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     try {
       const m = await fetchJSON(DATA_BASE + "guides.json");
       S.guides = m.guides.slice().sort((a, b) => a.sourceDate.localeCompare(b.sourceDate));
+      // ?guide=… (a guide's name or file) skips the first menu; ?train=… opens that named train
       const want = new URLSearchParams(location.search).get("guide");
-      const first = S.guides.find(g => want && (g.source === want || g.file.startsWith(want))) || S.guides[0];
-      await loadGuide(first.source); S.source = first.source;
+      const first = want && S.guides.find(g => g.source === want || g.file.startsWith(want) || g.source.toLowerCase().includes(want.toLowerCase()));
+      if (first) { await loadGuide(first.source); S.source = first.source; }
       return true;
     } catch (err) { status("Couldn't load the timetable: " + esc(err.message || String(err)) + ". <a href=\"index.html?full\">Open the full map</a>.", "warn"); return false; }
   }
@@ -959,7 +977,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     if (!modern) saveRoutes(new Map([...res.legCache].map(([k, g]) => [seedKey + "#" + k, g])));
     S.routeMs = performance.now() - routeT0;
     S.trips = res.trips; S.res = res;
-    S.linkCache = new Map(); S.byId = new Map(); for (const t of S.trips) for (const id of new Set([t.id, t.base])) { if (!S.byId.has(id)) S.byId.set(id, []); S.byId.get(id).push(t); }
+    S.linkCache = new Map(); S.byId = new Map(); S.byNo = new Map(); for (const t of S.trips) { const k = `${t.rr} ${t.no}`; if (!S.byNo.has(k)) S.byNo.set(k, []); S.byNo.get(k).push(t); } for (const t of S.trips) for (const id of new Set([t.id, t.base])) { if (!S.byId.has(id)) S.byId.set(id, []); S.byId.get(id).push(t); }
     // railroad colors
     // each railroad's own colour from the Timetable Desk's railroad list; a railroad without one gets the next spare colour
     S.colors.clear(); let pi = 0;
@@ -1102,7 +1120,8 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   const posOpts = () => ({ depDay: S.day === "all" ? null : back => C.weekdayOf(C.addDays(S.date, -back)), span: (view.resolution || 100) * 14 });
   // ---------- links between trains: through cars (cars run on) and connections (passengers change) ----------
   // a link names a train ("PC 72"); a train in sections matches each of its sections
-  const tripsNamed = id => S.byId?.get(id) || [];
+  // a link that gives only railroad and number ("SOU 1") also finds the records of that number told apart by days (the Southern Crescent's Daily and New Orleans sections)
+  const tripsNamed = id => S.byId?.get(id) || S.byNo?.get(id) || [];
   function linksOf(t) {
     if (S.linkCache?.has(t)) return S.linkCache.get(t);
     const out = []; (S.linkCache ||= new Map()).set(t, out);
@@ -1399,11 +1418,99 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     catch (err) { status("Couldn't read that file: " + esc(err.message), "warn"); }
   };
 
+  // ---------- light version: the menu that opens first ----------
+  // major railroads: long-distance trains (200 km or more end to end) on at least two different routes, not only mixed trains;
+  // the rest (one-line roads, commuter railroads like the Long Island) are under "More railroads"
+  const hav = (a, b) => { const r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
+  function rrStats() {
+    const by = new Map();
+    for (const t of S.trips) {
+      const a = t.stops[0].st, b = t.stops[t.stops.length - 1].st;
+      const o = by.get(t.rr) || { rr: t.rr, name: (EMBEDDED.railroads || []).find(x => x.abbrev === t.rr)?.name || t.rrName, n: 0, corr: new Set(), mixedOnly: true }; o.n++;
+      if (!isMixed(t)) o.mixedOnly = false;
+      if (a && b && hav(a, b) >= 200) { const cell = p => Math.round(p.lat / 1.5) + "," + Math.round(p.lon / 1.5); o.corr.add([cell(a), cell(b)].sort().join("|")); }
+      by.set(t.rr, o);
+    }
+    const all = [...by.values()].sort((x, y) => x.name.localeCompare(y.name));
+    return { major: all.filter(o => o.corr.size >= 2 && !o.mixedOnly), other: all.filter(o => !(o.corr.size >= 2 && !o.mixedOnly)) };
+  }
+  // named trains, one entry per through run (the Southern Crescent: New York to New Orleans over Penn Central and Southern)
+  function namedRuns() {
+    const seen = new Set(), out = [];
+    for (const t of S.trips) {
+      if (!t.name || isMixed(t)) continue;
+      // walk the run again from a train with no cars coming in, so it reads in running order whichever train named it
+      let run = throughRun(t); const root = run.find(x => !linksOf(x).some(l => l.kind === "cars" && l.dir === "from" && run.includes(l.t))); if (root && root !== run[0]) run = throughRun(root);
+      const k = t.name + "|" + run.map(x => x.key).sort().join(">"); if (seen.has(k)) continue; seen.add(k);
+      // a run can split or join (the Empire Builder's Seattle and Portland sections): every end of it is named
+      // a train's first (last) stop is an end of the run unless cars come in (run on) there
+      const inRun = new Set(run), carsAt = (x, dir, s) => linksOf(x).some(l => l.kind === "cars" && l.dir === dir && inRun.has(l.t) && (!l.sid || l.sid === s.sid));
+      const uniq = a => [...new Set(a)].join(" / ");
+      const from = uniq(run.filter(x => !carsAt(x, "from", x.stops[0])).map(x => x.stops[0].name)), to = uniq(run.filter(x => !carsAt(x, "to", x.stops[x.stops.length - 1])).map(x => x.stops[x.stops.length - 1].name));
+      out.push({ t, run, name: t.name, ids: run.map(x => `${x.rr} ${x.no}`).join(" → "), from, to, hay: [t.name, t.names, t.alsoCalled, t.rr + " " + t.no].join(" ").toLowerCase() });
+    }
+    return out.sort((a, b) => a.name.replace(/^the /i, "").localeCompare(b.name.replace(/^the /i, "")) || a.ids.localeCompare(b.ids));
+  }
+  function fitTrips(trips) {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const t of trips) { const x = tripBox(t); a = Math.min(a, x[0]); b = Math.min(b, x[1]); c = Math.max(c, x[2]); d = Math.max(d, x[3]); }
+    if (isFinite(a)) view.goTo(new Extent({ xmin: a, ymin: b, xmax: c, ymax: d, spatialReference: WM }).expand(1.2)).catch(() => {});
+  }
+  const showRRs = keep => { S.rrOff = new Set([...S.colors.keys()].filter(r => !keep.has(r))); renderRRChecks(); renderList(); drawLines(); drawStations(); };
+  const closeStart = () => { $("start").classList.remove("on"); if (phoneMQ.matches) phoneSheet(true); };
+  function openStart(step) {
+    const B = $("startBody");
+    $("start").classList.add("on"); $("start").scrollTop = 0;
+    if (step === "guide" || !S.trips?.length) {
+      B.innerHTML = `<h1>Historic Passenger Train Map</h1><div class="sub">Passenger trains from the Official Guide, moving along the lines they ran on.</div>
+        <h2>Pick a timetable</h2>${(S.guides || []).map(g => `<button class="pick" data-guide="${esc(g.source)}"><span>${esc(g.source)}<small>${g.trains} trains</small></span></button>`).join("")}
+        <div class="hint" style="margin-top:14px"><a href="index.html?full">Open the full map</a> (slower on phones)</div>`;
+      B.querySelectorAll("[data-guide]").forEach(b => b.onclick = async () => {
+        b.disabled = true; b.querySelector("small").textContent = "Loading…";
+        try { await loadGuide(b.dataset.guide); } catch (err) { b.disabled = false; b.querySelector("small").textContent = "Couldn't load it: " + (err.message || err); return; }
+        S.source = b.dataset.guide; S.selected = null; $("onlySel").checked = false; setRows(liteRows(), liteNote()); setTime(S.t); openStart("pick");
+      });
+      return;
+    }
+    const st = rrStats(), runs = namedRuns();
+    const rrBtn = o => `<button class="pick" data-rr="${esc(o.rr)}"><span class="sw" style="background:${S.colors.get(o.rr)}"></span><span>${esc(o.name)}</span><span class="n">${o.n} train${o.n > 1 ? "s" : ""}</span></button>`;
+    B.innerHTML = `<button class="linkish back" id="stGuides">‹ Timetables</button><h1>${esc(S.source)}</h1>
+      <h2>Find a named train</h2><input type="search" id="stSearch" placeholder="Empire Builder, Southern Crescent…" autocomplete="off"><div id="stRuns"></div>
+      <h2>Or show a railroad</h2>
+      <button class="pick main" id="stNear"><span>Major railroads near me</span></button>
+      <button class="pick main" id="stMajors"><span>All major railroads</span><span class="n">${st.major.length}</span></button>
+      ${st.major.map(rrBtn).join("")}
+      <details><summary>More railroads (${st.other.length}): one-line, commuter and mixed-train roads</summary>${st.other.map(rrBtn).join("")}
+        <button class="pick" id="stEvery"><span>Every railroad</span><span class="n">${S.colors.size}</span></button></details>`;
+    $("stGuides").onclick = () => openStart("guide");
+    const majors = new Set(st.major.map(o => o.rr));
+    $("stMajors").onclick = () => { $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(majors); closeStart(); render(); fitTrips(S.trips.filter(t => majors.has(t.rr))); };
+    $("stNear").onclick = async () => { $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(majors); closeStart(); render(); if (!(await goToMe(1500000))) fitTrips(S.trips.filter(t => majors.has(t.rr))); };
+    $("stEvery").onclick = () => { $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(new Set(S.colors.keys())); closeStart(); render(); fitTrips(S.trips); };
+    B.querySelectorAll("[data-rr]").forEach(b => b.onclick = () => { const r = b.dataset.rr; $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(new Set([r])); closeStart(); render(); fitTrips(S.trips.filter(t => t.rr === r)); });
+    const showRuns = () => {
+      const q = $("stSearch").value.trim().toLowerCase();
+      const hits = q ? runs.filter(r => q.split(/\s+/).every(w => r.hay.includes(w))) : [];
+      $("stRuns").innerHTML = hits.slice(0, 40).map((r, i) => `<button class="pick" data-run="${runs.indexOf(r)}"><span class="sw" style="background:${S.colors.get(r.t.rr)}"></span><span>${esc(r.name)}<small>${esc(r.ids)} · ${esc(r.from)} to ${esc(r.to)}</small></span></button>`).join("")
+        + (q && !hits.length ? `<div class="hint">No named train matches “${esc(q)}”.</div>` : hits.length > 40 ? `<div class="hint">${hits.length - 40} more: type more of the name.</div>` : "");
+      $("stRuns").querySelectorAll("[data-run]").forEach(b => b.onclick = () => openRun(runs[+b.dataset.run]));
+    };
+    $("stSearch").oninput = showRuns;
+  }
+  // a named train's whole run: only it (and the trains it connects with) on the map, from its first departure
+  function openRun(r) {
+    S.rrOff = new Set(); renderRRChecks(); renderList(); drawLines();
+    $("onlySel").checked = true; closeStart();
+    setTime(Math.max(0, Math.min(1439.75, r.run[0].start % 1440)));
+    select(r.run[0].key, false); fitTrips(r.run);
+  }
+  window.__openStart = openStart;
+
   // ---------- start ----------
   setBasemap("gray-vector");
   // the timetable list shows straight away; the trains appear once the lines have loaded
   const liteNote = () => `Timetable Desk snapshot from ${esc(EMBEDDED.exported)}${S.guideBuilt ? `, with routes worked out ${esc(new Date(S.guideBuilt).toLocaleDateString())}` : ""}. Light version: one timetable at a time, drawing the trains near the part of the map you're looking at.`;
-  $("versionLink").innerHTML = LITE ? `Light version for phones. <a href="index.html?full">Full map</a>` : /github\.io$/.test(location.hostname) ? `<a href="m.html">Light version for phones</a>` : "";
+  $("versionLink").innerHTML = LITE ? `<button type="button" class="primary" id="toStart" style="width:100%;margin:4px 0 6px">☰ Choose a timetable, railroad or train</button>Light version for phones. <a href="index.html?full">Full map</a>` : /github\.io$/.test(location.hostname) ? `<a href="m.html">Light version for phones</a>` : "";
   // the light version has no rail-lines layer: hide the controls that work on it
   if (LITE) { $("loading").textContent = "Loading the timetable…"; $("lineFilter").style.display = "none"; for (const id of ["showUnserved", "onlyWatchedLines"]) $(id).closest("label").style.display = "none"; }
   const liteReady = LITE ? startLite() : Promise.resolve(true);
@@ -1413,8 +1520,16 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     try { await loadGeo(); }
     catch (err) { $("loading").textContent = "Couldn't load the ArcGIS layers: " + err.message; status("The Historic Passenger Lines and Stations layers couldn't be read: " + esc(err.message) + ". They need to be shared publicly (Everyone).", "warn"); return; }
     $("loading").remove();
-    if (LITE) { setRows(liteRows(), liteNote()); if (await goToMe(1500000, true)) { setTime(S.t); return; } }
-    else build();
+    if (LITE) {
+      $("toStart").onclick = () => openStart("pick");
+      if (!S.guideRows.size) { status("Pick a timetable to start."); openStart("guide"); setTime(S.t); return; }
+      setRows(liteRows(), liteNote()); setTime(S.t);
+      const tq = new URLSearchParams(location.search).get("train");
+      const hit = tq && namedRuns().find(r => r.hay.includes(tq.toLowerCase()));
+      if (hit) { openRun(hit); return; }
+      openStart("pick"); return;
+    }
+    build();
     const pts = S.trips.flatMap(t => t.stops.map(s => [s.st.lon, s.st.lat]));
     if (pts.length) { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); view.goTo(new Extent({ xmin: Math.min(...xs), ymin: Math.min(...ys), xmax: Math.max(...xs), ymax: Math.max(...ys), spatialReference: { wkid: 4326 } }).expand(1.15)).catch(() => {}); }
     setTime(S.t);
