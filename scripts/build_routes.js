@@ -34,7 +34,7 @@ function simplify(pts, tol) {
   }
   return pts.filter((_, i) => keep[i]);
 }
-const LINE_TOL = 0.00012;   // degrees (about 10 m north-south): the drawn lines and the network trains are routed on
+const LINE_TOL = 0.00012;   // degrees (about 10 m north-south): the lines as drawn
 const ROUTE_TOL = 15;       // metres (Web Mercator): a train's route
 
 // ---- the timetable built into the map page ----
@@ -109,8 +109,9 @@ async function layers() {
   });
   const fields = (L.fields || []).map(f => ({ name: f.name, alias: f.alias }));
   const stationsP = St.features.filter(f => f.attributes.StationID && f.geometry).map(f => { const a = f.attributes; return [a.StationID, a.Name || "", a.Town || "", a.State || "", a.StationLabel || "", a.TZ || "", q(f.geometry.x), q(f.geometry.y)]; });
-  // the same objects the map makes from the file
-  const lines = packedLines.map(([attrs, d]) => ({ attrs, paths: d.map(p => { const out = []; let x = 0, y = 0; for (let k = 0; k < p.length; k += 2) { x += p[k]; y += p[k + 1]; out.push([x / 1e5, y / 1e5]); } return out; }) }));
+  // routes are found on the full-detail lines (rounded like the file); the file's thinned lines are for drawing,
+  // and for routing in the browser only a train the file doesn't have yet
+  const lines = lineFeats.map((f, i) => ({ attrs: packedLines[i][0], paths: f.geometry.paths.map(p => p.map(([lon, lat]) => [q(lon) / 1e5, q(lat) / 1e5])) }));
   const stations = new Map(stationsP.map(([id, name, town, state, label, tz, x, y]) => [id, { id, name, town, state, label: label || name || id, tz, lon: x / 1e5, lat: y / 1e5 }]));
 
   let net = null; const getNet = () => net || (net = (console.log("building the rail network…"), C.buildNetwork(lines)));
