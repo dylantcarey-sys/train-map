@@ -10,7 +10,7 @@ Dylan's personal project: historic passenger timetables (starting with the April
 | `scripts/` | Modern-timetable (GTFS) fetch and build scripts for the map |
 | `desk/src/page.html`, `desk/src/core.js` | Timetable Desk source (core.js holds parsing: times, marks, stop merging) |
 | `desk/map-template/` | Map source (`page.html` + `core.js`): used for `index.html` and embedded in the Desk for its **Map** download button |
-| `scripts/build_routes.js` | Routes every train in `index.html` ahead of time and writes `geo-pack.json` (lines, stations, routes); run by `.github/workflows/routes.yml`, published on the `map-data` branch |
+| `scripts/build_routes.js` | Routes every train in `index.html` ahead of time and writes `geo-pack.json` (lines, stations, routes) plus `guides.json` and one file per guide for `m.html`; run by `.github/workflows/routes.yml`, published on the `map-data` branch |
 | `scripts/build_map.py` | Builds `index.html` from the map source plus a Desk export (CSV + railroads JSON); also copies the core to `scripts/map-core.js` for the GTFS job |
 | `desk/build.py` | Builds `desk/dist/timetable-desk.html` (the page that gets published) |
 | `desk/stations.json` | Station list the Desk falls back to (an export of the ArcGIS stations layer) |
@@ -39,6 +39,8 @@ Dylan's personal project: historic passenger timetables (starting with the April
 Don't rebuild the map per table (Dylan, Nov 20): enter a guide's tables as data only, and at the end of the guide add its `DATE_SHIFTS` rules in one change, rebuild `index.html` and the Desk, and publish. Without a database dump tool, the authoritative export is the Desk's own Home → **Download map with today's entries** (the same page `build_map.py` writes): ask Dylan for it and commit it as `index.html`.
 
 Prebuilt routes (Dec 15): the map first loads `geo-pack.json` from the `map-data` branch (raw.githubusercontent). It's used while its `key` matches the layers' last-edit dates; routes are keyed like the browser's own cache (`<Served-by field>#<rr>|<lines>|<from>|<to>`), so any train missing from it is routed in the browser as before. The job runs on pushes to `index.html` or the routing code, daily (skips if nothing changed), and by hand (Actions → Work out map routes → Run workflow). `C.lineFactorFor` is shared by the map and the job: change line preferences there only.
+
+Light version for phones (Dec 15): `m.html` is `index.html` with the built-in timetable taken out (`scripts/build_light_page.js`, run by the same Action, which commits it). With no built-in CSV the page is in `LITE` mode: it loads `guides.json` and one guide's file (timetable CSV, the stations it uses, routes thinned to 30 m) from `map-data`, has no rail-lines layer (routes are drawn instead), starts at the viewer's location if allowed, and positions only trains whose route box is near the screen. Phones opening `index.html` on github.io are sent to `m.html` (`?full` keeps the full map); each version links to the other.
 
 Map behaviour to keep: the date (first of the guide's month by default) drives the weekday; alternate-day service, one-off dates and the PC Table 3 April 25 time change (`DATE_SHIFTS` in core.js) depend on it.
 
