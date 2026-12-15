@@ -457,6 +457,21 @@ const Core = (() => {
     if (!ws.length || ix.includes(-1)) return raw;
     return daysText(new Set(ix));
   }
-  return { normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
+  // how many days a week a train runs, from its frequency ("Daily except Sunday" 6, "Monday through Friday" 5, "Alternate days" 3.5,
+  // "Runs April 9 and 10 only" 0: not a weekly service). Seasonal dates ("June 16 to September 9") count as the days it runs in season.
+  function daysPerWeek(text) {
+    const s = String(text || "").toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ").trim();
+    if (!s || /^daily\b(?!,? except)/.test(s) && !/except/.test(s)) return 7;
+    const ev = s.match(/\balternate days\b|\bevery (other|second|third|fourth|(\d+)(?:st|nd|rd|th)) days?\b/);
+    if (ev) return 7 / (ev[0].startsWith("alternate") || ev[1] === "other" || ev[1] === "second" ? 2 : ev[1] === "third" ? 3 : ev[1] === "fourth" ? 4 : +ev[2] || 2);
+    const named = d => [0, 1, 2, 3, 4, 5, 6].filter(i => new RegExp("\\b" + ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][i] + "[a-z]*\\b").test(d));
+    if (/\b(only|runs|operates)\b/.test(s) && /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d/.test(s) && !named(s).length) return 0;
+    const rg = s.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]* (?:through|thru|to|-|–) (sun|mon|tue|wed|thu|fri|sat)[a-z]*/);
+    if (rg && !/except/.test(s)) { const ab = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], a = ab.indexOf(rg[1]), b = ab.indexOf(rg[2]); const out = new Set(); for (let i = a; ; i = (i + 1) % 7) { out.add(i); if (i === b) break; } named(s.replace(rg[0], "")).forEach(i => out.add(i)); return out.size; }
+    if (/except/.test(s)) { const ex = s.split(/except/)[1]; return 7 - named(ex).length; }
+    if (/weekdays?/.test(s)) return 5;
+    const n = named(s); return n.length || 7;
+  }
+  return { daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
 })();
 if (typeof module !== "undefined") module.exports = Core;

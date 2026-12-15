@@ -44,6 +44,8 @@ Light version for phones (Dec 15): `m.html` is `index.html` with the built-in ti
 
 `DATE_SHIFTS` rules are per guide (Dec 15): each carries `guide` (a source-date prefix, "1971-04" for every rule so far) and applies only to trains from that guide. The November 1970 tables print standard time in force from October 25, 1970 and need no rules.
 
+Compare page (Dec 15): the Desk's **Compare** tab compares two sources (`compareData`, built on `buildRows(only)`, which `buildCSV` also uses). Runs are matched by train id (carried ids, `sameAs`), then by run label, then by railroad and number; it lists trains ended/started, changed trains (renumbered, renamed, endpoints, stops, days, times 5+ min apart; 15+ min or route/day changes count as major), runs and train-miles a week by railroad (`Core.daysPerWeek`; straight-line miles between mapped stations), stretches of line and stations that lost or gained trains (railroads entered in both only), and "Possibly not entered yet" (no counterpart because the railroad or table isn't in the other source; passenger tables with no trains). Results are cached per pair until the page reloads.
+
 Map behaviour to keep: the date (first of the guide's month by default) drives the weekday; alternate-day service, one-off dates and the PC Table 3 April 25 time change (`DATE_SHIFTS` in core.js) depend on it.
 
 ## The Desk's data

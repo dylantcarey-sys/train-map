@@ -392,6 +392,7 @@ table.mt td.mkm { max-width: 340px; }
 .mt-tables button .pg { color: var(--muted); font-weight: 400; }
 .mttab { display: inline-flex; gap: 0; }
 .mt-tables button.mtopen { border: 1px solid var(--rule); border-left: 0; padding: 3px 6px; font-weight: 400; }
+.cmp-list { margin: 4px 0 8px; padding-left: 18px; } .cmp-list li { margin: 3px 0; } .cmp-pick { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .cmp-pick select { max-width: 280px; }
 table.mt { border-collapse: collapse; width: 100%; font-size: 13.5px; }
 table.mt th { text-align: left; font: 600 11.5px var(--font-display); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--rule-strong); padding: 4px 6px; }
 table.mt td { border-bottom: 1px solid var(--rule); padding: 4px 6px; vertical-align: top; }
@@ -577,6 +578,7 @@ body.view-only .home table.tbls td.act, body.view-only #trainsPanel, body.view-o
       <button id="btnDesk" title="Back to the timetable you were entering">Timetables</button>
       <button id="btnTrains" title="Every train: its full record from all tables, and anything that doesn't agree">Trains</button>
 
+      <button id="btnCompare" title="Compare two guides: trains that ended or started, changes, service by railroad">Compare</button>
       <button id="btnRailroads" title="Railroads: names, colors, dates and notes">Railroads</button>
       <button id="btnStations" title="Station list, new stations and served-by export">Stations</button>
     </nav>
@@ -598,6 +600,7 @@ body.view-only .home table.tbls td.act, body.view-only #trainsPanel, body.view-o
   <section id="home" class="home" aria-label="Home" hidden></section>
   <section id="rrPage" class="home" aria-label="Railroads" hidden></section>
   <section id="trPage" class="home" aria-label="Trains" hidden></section>
+  <section id="cmpPage" class="home" aria-label="Compare" hidden></section>
   <div id="deskView" class="desk-view">
   <section class="context" aria-label="Source and table">
     <label class="f span2"><span>Source</span>
@@ -1094,7 +1097,22 @@ const Core = (() => {
     if (!ws.length || ix.includes(-1)) return raw;
     return daysText(new Set(ix));
   }
-  return { normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
+  // how many days a week a train runs, from its frequency ("Daily except Sunday" 6, "Monday through Friday" 5, "Alternate days" 3.5,
+  // "Runs April 9 and 10 only" 0: not a weekly service). Seasonal dates ("June 16 to September 9") count as the days it runs in season.
+  function daysPerWeek(text) {
+    const s = String(text || "").toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ").trim();
+    if (!s || /^daily\b(?!,? except)/.test(s) && !/except/.test(s)) return 7;
+    const ev = s.match(/\balternate days\b|\bevery (other|second|third|fourth|(\d+)(?:st|nd|rd|th)) days?\b/);
+    if (ev) return 7 / (ev[0].startsWith("alternate") || ev[1] === "other" || ev[1] === "second" ? 2 : ev[1] === "third" ? 3 : ev[1] === "fourth" ? 4 : +ev[2] || 2);
+    const named = d => [0, 1, 2, 3, 4, 5, 6].filter(i => new RegExp("\\b" + ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][i] + "[a-z]*\\b").test(d));
+    if (/\b(only|runs|operates)\b/.test(s) && /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d/.test(s) && !named(s).length) return 0;
+    const rg = s.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]* (?:through|thru|to|-|–) (sun|mon|tue|wed|thu|fri|sat)[a-z]*/);
+    if (rg && !/except/.test(s)) { const ab = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], a = ab.indexOf(rg[1]), b = ab.indexOf(rg[2]); const out = new Set(); for (let i = a; ; i = (i + 1) % 7) { out.add(i); if (i === b) break; } named(s.replace(rg[0], "")).forEach(i => out.add(i)); return out.size; }
+    if (/except/.test(s)) { const ex = s.split(/except/)[1]; return 7 - named(ex).length; }
+    if (/weekdays?/.test(s)) return 5;
+    const n = named(s); return n.length || 7;
+  }
+  return { daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
 })();
 if (typeof module !== "undefined") module.exports = Core;
 
@@ -1122,7 +1140,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
     if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
     if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
     const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
-window.__deskHook = () => ({ newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+window.__deskHook = () => ({ compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -4276,9 +4294,9 @@ $("btnNewTrain").onclick = () => {
 };
 
 // ---------- export ----------
-async function allTrainsForExport() {
+async function allTrainsForExport(only) {
   const out = [];
-  for (const src of [...S.sources].sort((a, b) => (a.date || "").localeCompare(b.date || ""))) {
+  for (const src of [...S.sources].filter(s => !only || only.includes(s.id)).sort((a, b) => (a.date || "").localeCompare(b.date || ""))) {
     const [tq, rq] = await Promise.all([S.db.collection(`sources/${src.id}/tables`).get(), S.db.collection(`sources/${src.id}/trains`).get()]);
     const tables = new Map(tq.docs.map(d => [d.id, { id: d.id, ...d.data() }]));
     for (const d of rq.docs) {
@@ -4357,10 +4375,12 @@ function combineRuns(rows, rowTr, allTr) {
     });
   }
 }
-async function buildCSV() {
+async function buildCSV() { const { rows } = await buildRows(); return rows.length ? Core.toCSV(HEAD, rows) : ""; }
+// every run's stops as export rows (HEAD columns); only: source ids to include (all when left out)
+async function buildRows(only) {
   const rows = [], rowTr = []; const rrName = ab => rrBizName(ab);
   const link = arr => arr.filter(c => c?.trainNo || c?.rr).map(c => `${c.rr || ""} ${c.trainNo || ""}${c.stationId ? " at " + (S.stById.get(c.stationId)?.name || c.stationId) + " (" + c.stationId + ")" : ""}`.replace(/\s+/g, " ").trim()).join("; ");
-  const allEx = await allTrainsForExport(), allTr = allEx.map(x => x.tr);
+  const allEx = await allTrainsForExport(only), allTr = allEx.map(x => x.tr), tablesBySrc = new Map(allEx.map(x => [x.src.id, x.tables]));
   for (const { src, tables, tr } of allEx) {
     const keys = Object.keys(tr.tables || {}).filter(k => tables.has(k));
     if (!keys.length) continue;
@@ -4397,7 +4417,7 @@ async function buildCSV() {
     }
   }
   combineRuns(rows, rowTr, allTr);
-  return rows.length ? Core.toCSV(HEAD, rows) : "";
+  return { rows, rowTr, tablesBySrc };
 }
 async function exportJSON() {
   if (!S.dl) { notice("Downloads aren't available in this view."); return; }
@@ -6124,15 +6144,179 @@ function splitPairDialog(id) {
   });
   document.querySelectorAll('input[name="dSplitMode"]').forEach(r => r.onchange = () => { const sct = r.value === "section" && r.checked; if (!r.checked) return; $("dModePoint").hidden = sct; $("dModeSection").hidden = !sct; });
 }
+// ---------- compare two guides ----------
+// what changed between two sources: trains that ended or started, changed trains (route, stops, days, times), the volume of
+// service by railroad, stations and stretches of line that lost or gained passenger trains, and what may simply not be entered yet
+let cmpPair = LS.get("cmpPair", null), cmpRR = "", cmpCache = new Map(), cmpBusy = false;
+const kmBetween = (a, b) => { if (!a || !b || a.lat == null || b.lat == null) return 0; const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r; return 6371 * Math.hypot(x, y); };
+const hm = s => /^\d{1,2}:\d\d/.test(s || "") ? +s.slice(0, 2) * 60 + +s.slice(3, 5) : null;
+async function compareData(aId, bId) {
+  const key = aId + "|" + bId; if (cmpCache.has(key)) return cmpCache.get(key);
+  const { rows, rowTr, tablesBySrc } = await buildRows([aId, bId]);
+  const H = Object.fromEntries(HEAD.map((h, i) => [h, i])), srcIdOf = new Map(S.sources.map(s => [s.name, s.id]));
+  const runs = { [aId]: new Map(), [bId]: new Map() };
+  rows.forEach((r, i) => {
+    const src = srcIdOf.get(r[H.source]), tr = rowTr[i]; if (!runs[src]) return;
+    const k = tr.id + "|" + (r[H.section] || "");
+    if (!runs[src].has(k)) runs[src].set(k, { key: k, id: tr.id, sec: r[H.section] || "", tr, src, rr: r[H.rr], no: tr.trainNo || "", name: tr.trainName || "", label: r[H.train_id], freq: tr.frequency || "Daily", wk: Core.daysPerWeek(tr.frequency), tables: Object.keys(tr.tables || {}), stops: [] });
+    runs[src].get(k).stops.push({ sid: r[H.station_id], arr: r[H.arrival], dep: r[H.departure] });
+  });
+  for (const m of Object.values(runs)) for (const x of m.values()) {
+    x.sids = x.stops.map(s => s.sid); x.set = new Set(x.sids);
+    x.km = x.stops.slice(1).reduce((a, s, i) => a + kmBetween(S.stById.get(x.stops[i].sid), S.stById.get(s.sid)), 0);
+    x.from = x.sids[0]; x.to = x.sids[x.sids.length - 1];
+  }
+  const A = [...runs[aId].values()], B = [...runs[bId].values()];
+  // match: the same record (ids carry from guide to guide; a railroad's timetable reuses the Guide's ids, sameAs), else railroad, number and section
+  const pairs = [], usedB = new Set(), bByKey = new Map(B.map(x => [x.key, x])), bByLabel = new Map();
+  for (const x of B) { const l = x.label; if (!bByLabel.has(l)) bByLabel.set(l, []); bByLabel.get(l).push(x); }
+  const take = (a, b) => { pairs.push([a, b]); usedB.add(b.key); a.match = b; b.match = a; };
+  for (const a of A) { const b = bByKey.get(a.key) || (a.tr.sameAs?.id && bByKey.get(a.tr.sameAs.id + "|" + a.sec)) || B.find(b => b.tr.sameAs?.id === a.id && b.sec === a.sec); if (b && !usedB.has(b.key)) take(a, b); }
+  for (const a of A) if (!a.match) { const b = (bByLabel.get(a.label) || []).find(b => !usedB.has(b.key)); if (b) take(a, b); }
+  for (const a of A) if (!a.match && a.no) { const c = B.filter(b => !usedB.has(b.key) && b.rr === a.rr && b.no === a.no); if (c.length === 1) take(a, c[0]); }
+  const nm = sid => S.stById.get(sid)?.name || sid;
+  const changes = [];
+  for (const [a, b] of pairs) {
+    const out = [];
+    if (a.no !== b.no) out.push({ big: true, text: `Renumbered ${a.no || "(none)"} → ${b.no || "(none)"}` });
+    if ((a.name || "") !== (b.name || "")) out.push({ big: !!(a.name && b.name) || !a.name !== !b.name, text: a.name && b.name ? `Renamed ${a.name} → ${b.name}` : a.name ? `No longer named ${a.name}` : `Named ${b.name}` });
+    if (a.from !== b.from || a.to !== b.to) out.push({ big: true, text: `Now ${nm(b.from)} – ${nm(b.to)} (was ${nm(a.from)} – ${nm(a.to)})` });
+    if (a.wk !== b.wk || Core.normDays(a.freq) !== Core.normDays(b.freq)) out.push({ big: a.wk !== b.wk, text: `${a.freq} → ${b.freq}` });
+    const drop = a.sids.filter(s => !b.set.has(s)), add = b.sids.filter(s => !a.set.has(s));
+    const few = l => l.slice(0, 6).map(nm).join(", ") + (l.length > 6 ? ` and ${l.length - 6} more` : "");
+    if (drop.length) out.push({ big: true, text: `No longer stops at ${few(drop)}` });
+    if (add.length) out.push({ big: true, text: `Now stops at ${few(add)}` });
+    // times at the stations both serve (a few minutes either way is not a change)
+    const dif = [];
+    for (const s of a.stops) { const o = b.stops.find(q => q.sid === s.sid); if (!o) continue; const x = hm(s.dep || s.arr), y = hm(o.dep || o.arr); if (x == null || y == null) continue; let d = y - x; if (d > 720) d -= 1440; if (d < -720) d += 1440; dif.push({ sid: s.sid, d }); }
+    const big = dif.filter(x => Math.abs(x.d) >= 5);
+    if (big.length) {
+      const top = big.reduce((m, x) => Math.abs(x.d) > Math.abs(m.d) ? x : m), at0 = dif[0];
+      const word = d => `${Math.abs(d)} min ${d > 0 ? "later" : "earlier"}`;
+      out.push({ big: Math.abs(top.d) >= 15, mins: Math.abs(top.d), text: at0 && Math.abs(at0.d) >= 5 && big.length >= dif.length * .8 ? `Leaves ${nm(at0.sid)} ${word(at0.d)}${Math.abs(top.d - at0.d) >= 5 ? `; up to ${word(top.d)} (${nm(top.sid)})` : ""}` : `Times differ at ${big.length} of ${dif.length} stations, up to ${word(top.d)} (${nm(top.sid)})` });
+    }
+    if (out.length) changes.push({ a, b, out, big: out.some(c => c.big) });
+  }
+  // a train with no counterpart: its railroad (or table) may just not be entered in the other source yet
+  const tA = tablesBySrc.get(aId) || new Map(), tB = tablesBySrc.get(bId) || new Map();
+  const rrHas = (tabs, rr) => [...tabs.values()].some(t => t.rr === rr);
+  const why = (x, other, otherTabs) => {
+    if (!rrHas(otherTabs, x.rr) && !other.some(o => o.rr === x.rr)) return "rr";
+    const own = x.src === aId ? tA : tB, ot = [...otherTabs.values()];
+    const there = k => { const t = own.get(k); return otherTabs.has(k) || ot.some(o => o.carriedFrom === k || (t && (o.id === t.carriedFrom || (o.rr === t.rr && String(o.tableNo || "") && String(o.tableNo) === String(t.tableNo || ""))))); };
+    return x.tables.some(there) ? "" : "table";
+  };
+  const ended = A.filter(a => !a.match).map(a => ({ run: a, why: why(a, B, tB) }));
+  const started = B.filter(b => !b.match).map(b => ({ run: b, why: why(b, A, tA) }));
+  // stations and stretches: a pair of neighbouring stops is still served if some train of the other source stops at both
+  // stations and stretches only for railroads entered in both, so a railroad not entered yet doesn't show as lost or new service
+  const both = new Set(A.map(x => x.rr).filter(rr => B.some(y => y.rr === rr)));
+  const served = l => new Set(l.flatMap(x => x.sids));
+  const A2 = A.filter(x => both.has(x.rr)), B2 = B.filter(x => both.has(x.rr)), sa = served(A2), sb = served(B2), saAll = served(A), sbAll = served(B);
+  const stretches = (from, to) => {
+    const out = new Map();
+    for (const x of from) {
+      let cur = null;
+      const end = () => { if (cur && cur.length > 1) { const k = x.rr + "|" + [cur[0], cur[cur.length - 1]].sort().join("|"); const o = out.get(k); if (!o || o.sids.length < cur.length) out.set(k, { rr: x.rr, sids: cur, runs: [...(o?.runs || []), x] }); else o.runs.push(x); } cur = null; };
+      for (let i = 1; i < x.sids.length; i++) {
+        const p = x.sids[i - 1], q = x.sids[i], kept = to.some(y => y.set.has(p) && y.set.has(q));
+        if (kept) { end(); continue; }
+        if (!cur) cur = [p]; cur.push(q);
+      }
+      end();
+    }
+    // a stretch inside a longer one of the same railroad is the same news
+    const l = [...out.values()].sort((a, b) => b.sids.length - a.sids.length);
+    return l.filter((s, i) => !l.slice(0, i).some(o => o.rr === s.rr && s.sids.every(id => o.sids.includes(id))));
+  };
+  // by railroad: trains, runs a week, train-km a week
+  const byRR = new Map();
+  const add = (x, side) => { if (!byRR.has(x.rr)) byRR.set(x.rr, { rr: x.rr, n: [0, 0], runs: [0, 0], km: [0, 0], ended: 0, started: 0, changed: 0 }); const o = byRR.get(x.rr); o.n[side]++; o.runs[side] += x.wk; o.km[side] += x.wk * x.km; };
+  A.forEach(x => add(x, 0)); B.forEach(x => add(x, 1));
+  ended.forEach(e => { if (!e.why) byRR.get(e.run.rr).ended++; }); started.forEach(e => { if (!e.why) byRR.get(e.run.rr).started++; }); changes.forEach(c => byRR.get(c.b.rr).changed++);
+  const emptyTables = [...tB.values()].filter(t => !B.some(x => x.tables.includes(t.id)) && !/^(commuter|freight|mixedStations|freightPass)$/.test(t.service || "")).map(t => ({ t, src: bId }))
+    .concat([...tA.values()].filter(t => !A.some(x => x.tables.includes(t.id)) && !/^(commuter|freight|mixedStations|freightPass)$/.test(t.service || "")).map(t => ({ t, src: aId })));
+  const res = { aId, bId, A, B, pairs, changes, ended, started, lostSt: [...sa].filter(s => !sbAll.has(s)), newSt: [...sb].filter(s => !saAll.has(s)), lost: stretches(A2, B), gained: stretches(B2, A), byRR: [...byRR.values()], emptyTables, rrOfSt: sid => [...new Set([...A, ...B].filter(x => x.set.has(sid)).map(x => x.rr))] };
+  cmpCache.set(key, res); return res;
+}
+async function renderComparePage() {
+  if (S.page !== "compare") return;
+  const el = $("cmpPage");
+  // only sources with something entered (their saved summary, else whether they have any tables)
+  if (!S.cmpHas) { el.innerHTML = `<div class="card"><h2>Compare</h2><p class="small muted">Looking for sources with trains…</p></div>`; const has = new Set();
+    await Promise.all(S.sources.map(async s => { try { const sd = await S.db.doc(`sources/${s.id}/meta/summary`).get(); if (sd.exists) { if (sd.data().nTrains) has.add(s.id); return; } if ((await S.db.collection(`sources/${s.id}/tables`).get()).docs.length) has.add(s.id); } catch (e) { has.add(s.id); } }));
+    S.cmpHas = has; if (S.page !== "compare") return; }
+  const ss = [...S.sources].filter(s => S.cmpHas.has(s.id) || s.id === S.sourceId).sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.name.localeCompare(b.name));
+  if (ss.length < 2) { el.innerHTML = `<div class="card"><h2>Compare</h2><p class="small muted">Comparing needs two sources.</p></div>`; return; }
+  // default: the open source and the nearest other one (by date)
+  const ok = p => p && ss.some(s => s.id === p[0]) && ss.some(s => s.id === p[1]) && p[0] !== p[1];
+  if (!ok(cmpPair)) { const cur = ss.find(s => s.id === S.sourceId) || ss[ss.length - 1], gd = ss.filter(s => s !== cur && /^Official Guide\b/.test(s.name)), near = l => l.sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(cur.date)) - Math.abs(Date.parse(b.date) - Date.parse(cur.date)))[0], o = near(gd.length ? gd : ss.filter(s => s !== cur)); cmpPair = [o, cur].sort((a, b) => (a.date || "").localeCompare(b.date || "")).map(s => s.id); }
+  const [aId, bId] = cmpPair, sA = ss.find(s => s.id === aId), sB = ss.find(s => s.id === bId);
+  const pick = (id, which) => `<select id="cmp${which}" aria-label="${which === "A" ? "Earlier" : "Later"} source">${ss.map(s => `<option value="${esc(s.id)}" ${s.id === id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`;
+  const head = `<div class="card"><div class="mt-top"><h2 style="margin:0">Compare</h2><span class="cmp-pick">${pick(aId, "A")} <span class="muted">to</span> ${pick(bId, "B")} <button class="small-btn" id="cmpSwap" title="Swap the two sources">⇄</button></span></div>`;
+  const wire = () => {
+    for (const w of ["A", "B"]) $("cmp" + w).onchange = () => { const old = cmpPair; cmpPair = [$("cmpA").value, $("cmpB").value]; if (cmpPair[0] === cmpPair[1]) cmpPair[w === "A" ? 1 : 0] = old[w === "A" ? 0 : 1]; LS.set("cmpPair", cmpPair); cmpRR = ""; renderComparePage(); };
+    $("cmpSwap").onclick = () => { cmpPair = [cmpPair[1], cmpPair[0]]; LS.set("cmpPair", cmpPair); renderComparePage(); };
+  };
+  if (!cmpCache.has(aId + "|" + bId)) {
+    el.innerHTML = head + `<p class="small muted">Working out what changed between ${esc(sA.name)} and ${esc(sB.name)}…</p></div>`; wire();
+    if (cmpBusy) return; cmpBusy = true;
+    try { await compareData(aId, bId); } catch (e) { el.innerHTML = head + `<p class="small" style="color:var(--warn)">Couldn't compare: ${esc(e?.message || e)}</p></div>`; wire(); return; } finally { cmpBusy = false; }
+    return renderComparePage();
+  }
+  const R = cmpCache.get(aId + "|" + bId), later = (sB.date || "") >= (sA.date || "");
+  const W = { gone: later ? "Ended" : "Not yet running", came: later ? "Started" : "Gone by then" };
+  const inRR = x => !cmpRR || x.rr === cmpRR;
+  const rrN = rr => S.rrByAbbrev.get(rr)?.common || S.rrByAbbrev.get(rr)?.name || rr, sw = rr => S.rrByAbbrev.get(rr)?.color ? `<span class="rrsw" style="background:${esc(S.rrByAbbrev.get(rr).color)}"></span>` : "";
+  const nm = sid => S.stById.get(sid)?.name || sid, mi = km => Math.round(km / 1.609).toLocaleString();
+  const sum = (l, f) => l.reduce((a, x) => a + f(x), 0);
+  const fmtN = n => (Math.round(n * 10) / 10).toLocaleString();
+  const delta = (a, b, pct, f = fmtN) => { const d = b - a; if (!d || Math.abs(d) < .05) return `<span class="muted">±0</span>`; const p = a ? Math.round(d / a * 100) : null; return `<span style="color:${d < 0 ? "var(--warn)" : "var(--accent)"}">${d > 0 ? "+" : "−"}${pct && p != null ? Math.abs(p) + "%" : f(Math.abs(d))}</span>`; };
+  const A = R.A.filter(inRR), B = R.B.filter(inRR);
+  const tile = (label, a, b, f = fmtN, pct) => `<div class="item"><span class="small muted">${label}</span><b style="font-size:20px;font-variant-numeric:tabular-nums">${f(a)} → ${f(b)}</b><span class="small">${delta(a, b, pct, f)}</span></div>`;
+  const kmA = sum(A, x => x.wk * x.km), kmB = sum(B, x => x.wk * x.km);
+  const stA = new Set(A.flatMap(x => x.sids)), stB = new Set(B.flatMap(x => x.sids));
+  const runLine = (x, extra = "") => `<li><button class="linkish" data-cmpopen="${esc(x.src)}|${esc(x.id)}">${sw(x.rr)}${esc(x.label)}</button>${x.name && !x.label.includes(x.name) ? " " + esc(x.name) : ""} <span class="small muted">${esc(nm(x.from))} – ${esc(nm(x.to))}${x.label.includes(x.freq) ? "" : " · " + esc(x.freq)}</span>${extra}</li>`;
+  const list = (items, empty) => items.length ? `<ul class="cmp-list">${items.join("")}</ul>` : `<p class="small muted">${empty}</p>`;
+  const sec = (id, title, n, body, open) => `<details class="card" ${open ? "open" : ""} id="${id}"><summary><h3 style="display:inline;margin:0">${title}</h3> <span class="small muted">${n}</span></summary>${body}</details>`;
+  const real = l => l.filter(e => inRR(e.run) && !e.why), maybe = l => l.filter(e => inRR(e.run) && e.why);
+  const endedR = real(R.ended), startedR = real(R.started);
+  const ch = R.changes.filter(c => inRR(c.b)).sort((a, b) => b.big - a.big || a.b.rr.localeCompare(b.b.rr) || Core.trainNoSort(a.b.no, b.b.no));
+  const chLine = c => runLine(c.b, `<ul class="small" style="margin:2px 0 4px">${c.out.map(o => `<li${o.big ? "" : ' class="muted"'}>${esc(o.text)}</li>`).join("")}</ul>`);
+  const strLine = s => `<li>${sw(s.rr)}<b>${esc(rrN(s.rr))}</b>: ${esc(nm(s.sids[0]))} – ${esc(nm(s.sids[s.sids.length - 1]))} <span class="small muted">${s.sids.length} stations${s.sids.length > 2 ? ` (${esc(s.sids.slice(1, -1).slice(0, 8).map(nm).join(", "))}${s.sids.length > 10 ? "…" : ""})` : ""} · ${esc([...new Set(s.runs.map(x => x.label))].slice(0, 4).join(", "))}</span></li>`;
+  const lost = R.lost.filter(inRR), gained = R.gained.filter(inRR);
+  const stIn = l => cmpRR ? l.filter(s => R.rrOfSt(s).includes(cmpRR)) : l;
+  const lostSt = stIn(R.lostSt), newSt = stIn(R.newSt);
+  const stList = l => l.length ? `<p class="small">${l.map(s => esc(nm(s))).sort().join(" · ")}</p>` : `<p class="small muted">None.</p>`;
+  const whyTxt = (e, other) => e.why === "rr" ? `${rrN(e.run.rr)} isn't entered in ${other} yet` : `its table isn't in ${other}`;
+  const mA = maybe(R.ended), mB = maybe(R.started), empt = R.emptyTables.filter(x => !cmpRR || x.t.rr === cmpRR);
+  const grp = (l, other) => { const by = new Map(); for (const e of l) { const k = whyTxt(e, other); if (!by.has(k)) by.set(k, []); by.get(k).push(e.run); } return [...by].map(([k, rs]) => `<li><b>${esc(k)}</b> <span class="small muted">(${rs.length})</span><div class="small">${rs.slice(0, 40).map(x => `<button class="linkish" data-cmpopen="${esc(x.src)}|${esc(x.id)}">${esc(x.label)}</button>`).join(", ")}${rs.length > 40 ? ` and ${rs.length - 40} more` : ""}</div></li>`).join(""); };
+  const rrRows = R.byRR.filter(o => !cmpRR || o.rr === cmpRR).sort((a, b) => Math.abs(b.km[1] - b.km[0]) - Math.abs(a.km[1] - a.km[0]) || a.rr.localeCompare(b.rr));
+  el.innerHTML = head + `<p class="small muted" style="margin:4px 0 8px">${esc(sA.name)} to ${esc(sB.name)}. Trains are matched by record (entries carried from one guide to the other keep their ids), then by railroad and number. Times within 5 minutes count as the same; train-miles are straight-line distances between stations that are on the map.${cmpRR ? ` Showing <b>${esc(rrN(cmpRR))}</b> only. <button class="linkish" id="cmpAll">Show every railroad</button>` : ""}</p>
+    <div class="tiles">${tile("trains", A.length, B.length, fmtN)}${tile("train runs a week", sum(A, x => x.wk), sum(B, x => x.wk), fmtN, true)}${tile("train-miles a week", kmA, kmB, mi, true)}${tile("stations with trains", stA.size, stB.size, fmtN)}<div class="item"><span class="small muted">trains ${W.gone.toLowerCase()} · ${W.came.toLowerCase()} · changed</span><b style="font-size:20px;font-variant-numeric:tabular-nums">${endedR.length} · ${startedR.length} · ${ch.filter(c => c.big).length}</b><span class="small muted">plus ${ch.filter(c => !c.big).length} small changes</span></div></div></div>
+    ${cmpRR ? "" : `<details class="card" open><summary><h3 style="display:inline;margin:0">By railroad</h3> <span class="small muted">${R.byRR.length} railroads, biggest change first; pick one to see only its trains</span></summary><div style="overflow-x:auto"><table class="mt"><thead><tr><th>Railroad</th><th>Trains</th><th>Runs a week</th><th>Train-miles a week</th><th>${W.gone}</th><th>${W.came}</th><th>Changed</th></tr></thead><tbody>${rrRows.map(o => `<tr><td><button class="linkish" data-cmprr="${esc(o.rr)}">${sw(o.rr)}${esc(rrN(o.rr))}</button></td><td>${o.n[0]} → ${o.n[1]}</td><td>${fmtN(o.runs[0])} → ${fmtN(o.runs[1])} ${delta(o.runs[0], o.runs[1], true)}</td><td>${mi(o.km[0])} → ${mi(o.km[1])} ${delta(o.km[0], o.km[1], true, mi)}</td><td>${o.ended || ""}</td><td>${o.started || ""}</td><td>${o.changed || ""}</td></tr>`).join("")}</tbody></table></div></details>`}
+    ${sec("cmpEnded", W.gone, `${endedR.length} in ${esc(sA.name)}, not in ${esc(sB.name)}`, list(endedR.sort((a, b) => a.run.rr.localeCompare(b.run.rr) || Core.trainNoSort(a.run.no, b.run.no)).map(e => runLine(e.run)), "None."), !!cmpRR)}
+    ${sec("cmpStarted", W.came, `${startedR.length} in ${esc(sB.name)}, not in ${esc(sA.name)}`, list(startedR.sort((a, b) => a.run.rr.localeCompare(b.run.rr) || Core.trainNoSort(a.run.no, b.run.no)).map(e => runLine(e.run)), "None."), !!cmpRR)}
+    ${sec("cmpChanged", "Changed", `${ch.filter(c => c.big).length} with route, stop, day or 15-minute changes; ${ch.filter(c => !c.big).length} smaller`, list(ch.map(chLine), "No changes."), !!cmpRR)}
+    ${sec("cmpStretch", "Stretches of line", `${lost.length} lost trains, ${gained.length} gained`, `<h4>${later ? "Lost passenger trains" : "Had no trains yet"}</h4><p class="small muted">Neighbouring stops in ${esc(sA.name)} where no train in ${esc(sB.name)} stops at both.</p>${list(lost.map(strLine), "None.")}<h4>${later ? "New passenger service" : "Lost trains by then"}</h4>${list(gained.map(strLine), "None.")}`, false)}
+    ${sec("cmpStations", "Stations", `${lostSt.length} lost all trains, ${newSt.length} gained`, `<h4>Served in ${esc(sA.name)} only</h4>${stList(lostSt)}<h4>Served in ${esc(sB.name)} only</h4>${stList(newSt)}`, false)}
+    ${sec("cmpMaybe", "Possibly not entered yet", `${mA.length + mB.length} trains, ${empt.length} tables without trains`, `<p class="small muted">Trains with no counterpart whose railroad or table isn't in the other source: most likely not entered there yet rather than ${W.gone.toLowerCase()} or ${W.came.toLowerCase()}.</p>${mA.length ? `<h4>In ${esc(sA.name)} only</h4><ul class="cmp-list">${grp(mA, sB.name)}</ul>` : ""}${mB.length ? `<h4>In ${esc(sB.name)} only</h4><ul class="cmp-list">${grp(mB, sA.name)}</ul>` : ""}${empt.length ? `<h4>Passenger tables with no trains</h4><ul class="cmp-list">${empt.map(x => `<li><button class="linkish" data-cmptable="${esc(x.src)}|${esc(x.t.id)}">${esc(x.t.rr)} ${esc(tno(x.t))}</button> <span class="small muted">${esc(S.sources.find(s => s.id === x.src)?.name || "")}</span></li>`).join("")}</ul>` : ""}`, false)}`;
+  wire();
+  if ($("cmpAll")) $("cmpAll").onclick = () => { cmpRR = ""; renderComparePage(); };
+  el.querySelectorAll("[data-cmprr]").forEach(b => b.onclick = () => { cmpRR = b.dataset.cmprr; renderComparePage(); scrollTo(0, 0); });
+  el.querySelectorAll("[data-cmpopen]").forEach(b => b.onclick = () => { const [src, id] = b.dataset.cmpopen.split("|"); if (src !== S.sourceId) { S.sourceId = src; LS.set("source", src); S.tableId = ""; subscribeSource(); } mtSel = id; LS.set("mtAll", false); showPage("trains"); scrollTo(0, 0); });
+  el.querySelectorAll("[data-cmptable]").forEach(b => b.onclick = () => { const [source, table] = b.dataset.cmptable.split("|"); goTo({ source, table, mode: "grid" }); });
+}
 // ---------- home page ----------
 S.page = "home";
-function setNav(p) { for (const [id, k] of [["btnHome", "home"], ["btnDesk", "desk"], ["btnTrains", "trains"], ["btnRailroads", "railroads"]]) $(id).setAttribute("aria-pressed", p === k); }
+function setNav(p) { for (const [id, k] of [["btnHome", "home"], ["btnDesk", "desk"], ["btnTrains", "trains"], ["btnCompare", "compare"], ["btnRailroads", "railroads"]]) $(id).setAttribute("aria-pressed", p === k); }
 function showPage(p) {
   if (p !== "trains") dockEntry(null);
-  setNav(p); S.page = p; $("home").hidden = p !== "home"; $("rrPage").hidden = p !== "railroads"; $("trPage").hidden = p !== "trains"; $("deskView").hidden = p !== "desk";
-  if (p === "home") renderHome(); else if (p === "railroads") { rrStats = null; renderRailroads(); } else if (p === "trains") renderTrainsPage(); else render();
+  setNav(p); S.page = p; $("home").hidden = p !== "home"; $("rrPage").hidden = p !== "railroads"; $("trPage").hidden = p !== "trains"; $("cmpPage").hidden = p !== "compare"; $("deskView").hidden = p !== "desk";
+  if (p === "home") renderHome(); else if (p === "compare") renderComparePage(); else if (p === "railroads") { rrStats = null; renderRailroads(); } else if (p === "trains") renderTrainsPage(); else render();
 }
 $("btnRailroads").onclick = () => showPage("railroads");
+$("btnCompare").onclick = () => showPage("compare");
 $("btnTrains").onclick = () => { mtSel = ""; LS.set("mtAll", false); showPage("trains"); };
 $("btnDesk").onclick = () => { if (S.tableId && tableById(S.tableId)) showPage("desk"); else { showPage("home"); notice("Pick a table to work on from the list below."); } };
 $("exportMenu").addEventListener("click", e => { if (e.target.closest(".menu-pop button")) $("exportMenu").open = false; });
@@ -6159,7 +6343,7 @@ function goTo(o) {
   if (o.train !== undefined) S.trainId = o.train || ""; else if (o.table && o.table !== S.tableId) S.trainId = "";
   LS.set("train", S.trainId);
   if (o.table) { S.tableId = o.table; LS.set("table", o.table); }
-  $("home").hidden = true; $("rrPage").hidden = true; $("trPage").hidden = true; $("deskView").hidden = false; S.page = "desk"; setNav("desk");
+  $("home").hidden = true; $("rrPage").hidden = true; $("trPage").hidden = true; $("cmpPage").hidden = true; $("deskView").hidden = false; S.page = "desk"; setNav("desk");
   if (!sameSrc) { S.sourceId = o.source; LS.set("source", o.source); subscribeSource(); }
   else render();
   setMode(S.mode || "train");
