@@ -5,7 +5,7 @@ name: Work out map routes
 # and by hand from the Actions tab ("Run workflow").
 on:
   push:
-    branches: [main, map-prebuilt-routes]
+    branches: [main]
     paths: [index.html, desk/map-template/core.js, scripts/build_routes.js, .github/workflows/routes.yml]
   schedule:
     - cron: "41 8 * * *"   # about 3:41 / 4:41 am Eastern
