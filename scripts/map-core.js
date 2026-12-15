@@ -125,10 +125,14 @@ const MapCore = (() => {
       { rr: "GTW", table, from: "1971-04-25", until: "1971-10-31", shift: gtwSummer, group: "gtw-summer", note: "From April 25 to October 30 the Indiana and Illinois times are daylight time, an hour ahead of standard time." },
       { rr: "GTW", table, from: "1971-10-31", until: "", shift: gtwA, group: "gtw-a", note: "Michigan times (a, ♆) are an hour later than printed from February 1 to April 24 and after October 30." }])
   ];
+  // every rule so far reads the April 1971 Guide's tables. The November 1970 tables print standard time, in force from
+  // October 25, 1970, so they need none: a rule applies only to trains from its own guide (source date "1971-04…")
+  for (const r of DATE_SHIFTS) r.guide ||= "1971-04";
+  const forGuide = (r, t) => !r.guide || String(t.sourceDate || "").startsWith(r.guide);
   // the rules in force on a date, as a key: when it changes, trains need their times worked out again
   // table names come through as "3 — New York-Buffalo-..."
   const onTable = (list, no) => [...list].some(x => x === no || String(x).startsWith(no + " "));
-  const shiftKey = (trips, iso) => DATE_SHIFTS.filter(r => iso && iso >= r.from && (!r.until || iso < r.until) && trips.some(t => t.rr === r.rr && onTable(t.tables, r.table))).map(r => r.rr + r.table + r.from).join(",");
+  const shiftKey = (trips, iso) => DATE_SHIFTS.filter(r => iso && iso >= r.from && (!r.until || iso < r.until) && trips.some(t => t.rr === r.rr && onTable(t.tables, r.table) && forGuide(r, t))).map(r => r.rr + r.table + r.from).join(",");
 
   // Timetable Desk export rows -> trains with absolute Eastern minutes
   // opts.date: the map's date, for printed times that change partway through the guide's life (DATE_SHIFTS)
@@ -155,7 +159,7 @@ const MapCore = (() => {
       t.reversed = down > up;
       if (t.reversed) t.stops.reverse();
       t.shiftNote = "";
-      if (opts.date) { const rules = DATE_SHIFTS.filter(r => t.rr === r.rr && onTable(t.tables, r.table) && opts.date >= r.from && (!r.until || opts.date < r.until));
+      if (opts.date) { const rules = DATE_SHIFTS.filter(r => t.rr === r.rr && onTable(t.tables, r.table) && forGuide(r, t) && opts.date >= r.from && (!r.until || opts.date < r.until));
         for (const r of rules) { let any = false; for (const s of t.stops) if (onTable(s.tables, r.table) && !(s.shiftedBy ||= new Set()).has(r.group || r.shift)) { s.shiftedBy.add(r.group || r.shift); const m = r.shift(s); const a = typeof m === "object" ? m.arr || 0 : m || 0, d = typeof m === "object" ? m.dep || 0 : m || 0; if (a || d) { s.shiftArr = (s.shiftArr || 0) + a; s.shiftDep = (s.shiftDep || 0) + d; any = true; } } if (any) t.shiftNote = r.note; } }
       unroll(t);
       t.days = parseDays(t.freq);

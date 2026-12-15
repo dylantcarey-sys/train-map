@@ -855,7 +855,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     const by = new Map();
     for (const t of S.trips) {
       const a = t.stops[0].st, b = t.stops[t.stops.length - 1].st;
-      const o = by.get(t.rr) || { rr: t.rr, name: (EMBEDDED.railroads || []).find(x => x.abbrev === t.rr)?.name || t.rrName, n: 0, corr: new Set(), mixedOnly: true }; o.n++;
+      const o = by.get(t.rr) || { rr: t.rr, name: (e => e?.common || e?.name)((EMBEDDED.railroads || []).find(x => x.abbrev === t.rr)) || t.rrName, n: 0, corr: new Set(), mixedOnly: true }; o.n++;
       if (!isMixed(t)) o.mixedOnly = false;
       if (a && b && hav(a, b) >= 200) { const cell = p => Math.round(p.lat / 1.5) + "," + Math.round(p.lon / 1.5); o.corr.add([cell(a), cell(b)].sort().join("|")); }
       by.set(t.rr, o);

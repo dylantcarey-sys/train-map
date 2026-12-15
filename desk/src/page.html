@@ -3845,7 +3845,7 @@ async function downloadMap() {
   const csv = await buildCSV();
   if (!csv) { notice("There are no stops to put on the map yet."); return; }
   const when = new Date().toLocaleString([], { year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const rrs = S.railroads.map(r => ({ abbrev: r.abbrev, name: r.name, other: r.otherNames || "", color: r.color || "" }));
+  const rrs = S.railroads.map(r => ({ abbrev: r.abbrev, name: r.name, common: r.common || "", other: r.otherNames || "", color: r.color || "" }));
   const html = MAP_TEMPLATE.replace("/*CSV*/", () => JSON.stringify(csv).replace(/<\//g, "<\\/")).replace("/*EXPORTED*/", () => when).replace("/*RAILROADS*/", () => JSON.stringify(rrs).replace(/<\//g, "<\\/"));
   try { await S.dl.save({ filename: `historic-train-map-${new Date().toISOString().slice(0, 10)}.html`, data: html }); notice("Map saved. Open the file in Chrome, Edge, Firefox or Safari (it needs the internet for the ArcGIS map and your lines and stations)."); }
   catch (e) { notice(e?.code === "declined" ? "" : "The download didn't start: " + esc(e?.message || e?.code)); }
