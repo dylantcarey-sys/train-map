@@ -338,7 +338,8 @@ const MapCore = (() => {
     if (o.d) for (let k = 0; k < o.d.length; k += 2) { x += o.d[k]; y += o.d[k + 1]; pts.push([x, y]); }
     else if (o.p) for (let k = 0; k < o.p.length; k += 2) pts.push([o.p[k], o.p[k + 1]]);   // older saved form
     const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
-    return { straight: false, long: false, why: "", fix: "", at: null, snap: "", used: [], ...o, d: undefined, p: undefined, pts, cum, len: cum[cum.length - 1] };
+    const { d, p, g, ...rest } = o;
+    return { straight: false, long: false, why: "", fix: "", at: null, snap: "", used: [], ...rest, pts, cum, len: cum[cum.length - 1] };
   }
 
   function prepareTrips(trips, stations, netArg, lineFactor, opts = {}) {

@@ -291,7 +291,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     // the network is only built when a route has to be found (on a first visit, or for new trains)
     S.getNet = () => S.net || (S.net = C.buildNetwork(S.lines));
     S.routeSeed = new Map();
-    if (packOk && pack.routes) { for (const [k, g] of pack.routes) S.routeSeed.set(k, C.unpackLeg(g)); S.packRoutes = pack.routes.length; }
+    if (packOk && pack.routes) { for (const [k, g] of pack.routes) S.routeSeed.set(k, C.unpackLeg(g.g != null && pack.shapes ? { ...g, d: pack.shapes[g.g] } : g)); S.packRoutes = pack.routes.length; }
     if (S.geoKey && !S.noCache) { const r = await idb.get("routes"); if (r && r.key === S.geoKey) for (const [k, g] of r.legs) if (!S.routeSeed.has(k)) S.routeSeed.set(k, C.unpackLeg(g)); }
   }
   // routes are saved small: points rounded to the metre, without the running totals (worked out again on load)

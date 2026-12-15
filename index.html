@@ -533,7 +533,8 @@ const MapCore = (() => {
     if (o.d) for (let k = 0; k < o.d.length; k += 2) { x += o.d[k]; y += o.d[k + 1]; pts.push([x, y]); }
     else if (o.p) for (let k = 0; k < o.p.length; k += 2) pts.push([o.p[k], o.p[k + 1]]);   // older saved form
     const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
-    return { straight: false, long: false, why: "", fix: "", at: null, snap: "", used: [], ...o, d: undefined, p: undefined, pts, cum, len: cum[cum.length - 1] };
+    const { d, p, g, ...rest } = o;
+    return { straight: false, long: false, why: "", fix: "", at: null, snap: "", used: [], ...rest, pts, cum, len: cum[cum.length - 1] };
   }
 
   function prepareTrips(trips, stations, netArg, lineFactor, opts = {}) {
@@ -861,7 +862,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     // the network is only built when a route has to be found (on a first visit, or for new trains)
     S.getNet = () => S.net || (S.net = C.buildNetwork(S.lines));
     S.routeSeed = new Map();
-    if (packOk && pack.routes) { for (const [k, g] of pack.routes) S.routeSeed.set(k, C.unpackLeg(g)); S.packRoutes = pack.routes.length; }
+    if (packOk && pack.routes) { for (const [k, g] of pack.routes) S.routeSeed.set(k, C.unpackLeg(g.g != null && pack.shapes ? { ...g, d: pack.shapes[g.g] } : g)); S.packRoutes = pack.routes.length; }
     if (S.geoKey && !S.noCache) { const r = await idb.get("routes"); if (r && r.key === S.geoKey) for (const [k, g] of r.legs) if (!S.routeSeed.has(k)) S.routeSeed.set(k, C.unpackLeg(g)); }
   }
   // routes are saved small: points rounded to the metre, without the running totals (worked out again on load)

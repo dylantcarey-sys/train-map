@@ -3,7 +3,8 @@
 //   key       the ArcGIS layers' "last edit" dates (the map uses the file only while they match)
 //   lines     the lines layer (fields, and per line its attributes and paths: coordinates x 100,000 as differences)
 //   stations  [StationID, Name, Town, State, StationLabel, TZ, x, y] (x, y x 100,000)
-//   routes    [key, leg] for every station-to-station piece of every train in index.html (same keys as the map's own cache)
+//   shapes    route shapes (Web Mercator metres as differences), each stored once
+//   routes    [key, leg] (leg.g: its shape in `shapes`) for every station-to-station piece of every train in index.html (same keys as the map's own cache)
 //
 //   node scripts/build_routes.js [index.html] [out dir]
 // With FAKE_GEO=desk/test/fake_geo.js it reads the test layers from that file instead of ArcGIS.
@@ -14,6 +15,27 @@ const LINES_URL = "https://services8.arcgis.com/rd2DawKbk2tfv3gN/arcgis/rest/ser
 const STATIONS_URL = "https://services8.arcgis.com/rd2DawKbk2tfv3gN/arcgis/rest/services/Historic_Passenger_Stations/FeatureServer/0";
 const pagePath = process.argv[2] || path.join(root, "index.html");
 const outDir = process.argv[3] || path.join(root, "out");
+
+// ---- thinning: Douglas-Peucker, keeps every point more than `tol` from the simplified line ----
+function simplify(pts, tol) {
+  if (pts.length < 3) return pts.slice();
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]], t2 = tol * tol;
+  while (stack.length) {
+    const [a, b] = stack.pop(); const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+    let best = -1, bi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = pts[i]; let d2;
+      if (!L2) d2 = (px - ax) ** 2 + (py - ay) ** 2;
+      else { const u = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2)); d2 = (ax + u * dx - px) ** 2 + (ay + u * dy - py) ** 2; }
+      if (d2 > best) { best = d2; bi = i; }
+    }
+    if (best > t2) { keep[bi] = 1; stack.push([a, bi], [bi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+const LINE_TOL = 0.00012;   // degrees (about 10 m north-south): the drawn lines and the network trains are routed on
+const ROUTE_TOL = 15;       // metres (Web Mercator): a train's route
 
 // ---- the timetable built into the map page ----
 function embedded(html) {
@@ -83,7 +105,7 @@ async function layers() {
   const lineFeats = L.features.filter(f => f.geometry?.paths?.length);
   const packedLines = lineFeats.map(f => {
     const a = { ...f.attributes }; delete a.Shape__Length; delete a.GlobalID;
-    return [a, f.geometry.paths.map(p => { const d = []; let x = 0, y = 0; for (const [lon, lat] of p) { const X = q(lon), Y = q(lat); d.push(X - x, Y - y); x = X; y = Y; } return d; })];
+    return [a, f.geometry.paths.map(p => simplify(p, LINE_TOL)).map(p => { const d = []; let x = 0, y = 0; for (const [lon, lat] of p) { const X = q(lon), Y = q(lat); d.push(X - x, Y - y); x = X; y = Y; } return d; })];
   });
   const fields = (L.fields || []).map(f => ({ name: f.name, alias: f.alias }));
   const stationsP = St.features.filter(f => f.attributes.StationID && f.geometry).map(f => { const a = f.attributes; return [a.StationID, a.Name || "", a.Town || "", a.State || "", a.StationLabel || "", a.TZ || "", q(f.geometry.x), q(f.geometry.y)]; });
@@ -101,18 +123,21 @@ async function layers() {
     const sf = C.servedField(fields, trips[0]?.sourceDate || "")?.name || null, seedKey = sf || "";
     const seed = [...routes].filter(([k]) => k.startsWith(seedKey + "#")).map(([k, g]) => [k.slice(seedKey.length + 1), C.unpackLeg(g)]);
     const res = C.prepareTrips(trips, stations, getNet, C.lineFactorFor(lines, sf), { seed });
-    for (const [k, g] of res.legCache) if (!g.seeded) routes.set(seedKey + "#" + k, C.packLeg(g));
+    for (const [k, g] of res.legCache) if (!g.seeded) routes.set(seedKey + "#" + k, C.packLeg({ ...g, pts: simplify(g.pts, ROUTE_TOL) }));
     const gaps = res.legs.filter(g => g.straight).length;
     report.push(`${source}: ${res.trips.length} trains, ${res.legs.length} route pieces (${gaps} straight-line gaps, ${res.missing.length} stations not on the layer) in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
     console.log(report[report.length - 1]);
   }
 
-  const pack = { key, built: new Date().toISOString(), exported, lines: { fields, features: packedLines }, stations: stationsP, routes: [...routes] };
+  // identical shapes (the same track for two guides or railroads) are stored once, in `shapes`; a route's `g` is its index there
+  const shapes = [], shapeIx = new Map();
+  const routesOut = [...routes].map(([k, leg]) => { const sk = leg.d.join(","); let i = shapeIx.get(sk); if (i == null) { i = shapes.length; shapes.push(leg.d); shapeIx.set(sk, i); } const { d, ...rest } = leg; return [k, { ...rest, g: i }]; });
+  const pack = { key, built: new Date().toISOString(), exported, lines: { fields, features: packedLines }, stations: stationsP, shapes, routes: routesOut };
   fs.mkdirSync(outDir, { recursive: true });
   const text = JSON.stringify(pack);
   fs.writeFileSync(path.join(outDir, "geo-pack.json"), text);
   const gz = zlib.gzipSync(text, { level: 9 }).length;
-  const info = { key, built: pack.built, exported, code: codeHash, lines: packedLines.length, stations: stationsP.length, routes: routes.size, bytes: text.length, gzipBytes: gz, sources: report, seconds: Math.round((Date.now() - t0) / 1000) };
+  const info = { key, built: pack.built, exported, code: codeHash, lines: packedLines.length, stations: stationsP.length, routes: routes.size, shapes: shapes.length, bytes: text.length, gzipBytes: gz, sources: report, seconds: Math.round((Date.now() - t0) / 1000) };
   fs.writeFileSync(path.join(outDir, "geo-pack-info.json"), JSON.stringify(info, null, 1));
   if (process.env.GITHUB_OUTPUT) fs.writeFileSync(process.env.GITHUB_OUTPUT, "changed=true\n", { flag: "a" });
   console.log(`geo-pack.json: ${(text.length / 1e6).toFixed(1)} MB (${(gz / 1e6).toFixed(1)} MB gzipped), ${routes.size} route pieces, ${info.seconds} s in all`);
