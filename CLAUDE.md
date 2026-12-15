@@ -42,6 +42,8 @@ Prebuilt routes (Dec 15): the map first loads `geo-pack.json` from the `map-data
 
 Light version for phones (Dec 15): `m.html` is `index.html` with the built-in timetable taken out (`scripts/build_light_page.js`, run by the same Action, which commits it). With no built-in CSV the page is in `LITE` mode: it loads `guides.json` and one guide's file (timetable CSV, the stations it uses, routes thinned to 30 m) from `map-data`, has no rail-lines layer (routes are drawn instead), opens on a menu (pick a timetable, then a named train or a railroad: major railroads first, with "More railroads" for one-line, commuter and mixed-train roads; major = long-distance trains, 200 km or more end to end, on at least two routes), and positions only trains whose route box is near the screen. A named train opens as its whole through run (`throughRun`), shown alone with its connections. `?guide=` skips the first menu; `?train=` opens a named train. A link giving only railroad and number ("SOU 1") matches every record of that number (`S.byNo`). Phones opening `index.html` on github.io are sent to `m.html` (`?full` keeps the full map); each version links to the other.
 
+`DATE_SHIFTS` rules are per guide (Dec 15): each carries `guide` (a source-date prefix, "1971-04" for every rule so far) and applies only to trains from that guide. The November 1970 tables print standard time in force from October 25, 1970 and need no rules.
+
 Map behaviour to keep: the date (first of the guide's month by default) drives the weekday; alternate-day service, one-off dates and the PC Table 3 April 25 time change (`DATE_SHIFTS` in core.js) depend on it.
 
 ## The Desk's data
