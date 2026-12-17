@@ -3199,33 +3199,36 @@ function tablesLinesDialog(r) {
   const lastTz = mine[mine.length - 1]?.tz || LS.get("lastTz", "") || "ET";
   const pr = rrPageRange(src.id, r);
   let fr = !!g0.freightOnly || rrFreightOn(r, src.date || "", src.id);
-  let rows = (g0.lines || []).map((l, i) => { const t = tblFor(l.tableNo, l.tableTitle, l.workNo); return { page: l.page || t?.page || "", no: l.tableNo || "", title: l.tableTitle || t?.title || "", service: t?.service || "", line: l.name || "", from: l.from || "", to: l.to || "", miles: l.miles || "", date: "", tz: t?.tz || lastTz, wno: l.workNo || t?.workNo || "", _i: i }; });
+  let rows = (g0.lines || []).map((l, i) => { const t = tblFor(l.tableNo, l.tableTitle, l.workNo); return { page: l.page || t?.page || "", no: l.tableNo || "", title: l.tableTitle || t?.title || "", service: t?.service || l.service || (l.freightOnly && !fr ? "freight" : ""), line: l.name || "", from: l.from || "", to: l.to || "", miles: l.miles || "", date: "", tz: t?.tz || lastTz, wno: l.workNo || t?.workNo || "", _i: i }; });
   for (const t of mine) if (!(g0.lines || []).some(l => tblFor(l.tableNo, l.tableTitle, l.workNo) === t)) rows.push({ wno: t.workNo || "", page: t.page || "", no: t.tableNo || "", title: t.title || "", service: t.service || "", line: "", from: "", to: "", miles: "", date: "", tz: t.tz || lastTz });
   // a new row carries the page, service and zone of the row above (Dylan, Nov 27)
   const blank = prev => ({ page: prev?.page || (pr ? String(pr[0]) : ""), no: prev && /^\d+$/.test(prev.no) ? String(+prev.no + 1) : "", title: "", service: prev?.service || "", line: "", from: "", to: "", miles: "", date: "", tz: prev?.tz || lastTz });
   if (!rows.length) rows.push(blank(null));
   const used = () => rows.filter(x => ["page", "no", "title", "line", "from", "to", "miles"].some(k => String(x[k] || "").trim()));
-  const emptyTbls = () => mine.filter(t => !(t.rows || []).length && !trainsInTableOf(t.id).length && used().some(x => sameNo(x.no, t.tableNo)));
+  // empty timetables kept as lines instead: every table of a freight-only railroad, or a table whose row is set to Freight (Dylan, Dec 16)
+  const emptyTbls = () => mine.filter(t => !(t.rows || []).length && !trainsInTableOf(t.id).length && used().some(x => (fr || x.service === "freight") && tblFor(x.no, x.title, x.wno) === t));
   dialog(`<h2>${esc(rrLabel(r))}: tables and lines in ${esc(src.name)}</h2>
     <label class="row" style="gap:6px;margin:0 0 6px"><input type="checkbox" id="tlFr" ${fr ? "checked" : ""}> <b>Freight only in this guide</b> <span class="small muted">: the tables are station lists, so they're kept as lines (no timetables, no dates)</span></label>
     <p class="small muted" style="margin:0 0 6px">One row per line or branch. A table with several lines gets a row for each: ＋ on a row adds another line under the same table. Enter moves down a row; Tab moves across, and Tab out of a row's last box goes to the next row (adding one at the end). Service (passenger, commuter or freight) is the table's: a new row takes the one above. Miles can be a sum or subtraction (168.6-148.9). Stations can be added later from the railroad's page.</p>
     <div style="max-height:calc(94vh - 260px);overflow:auto"><table class="sheet small" id="tlTable"><thead><tr><th>Page</th><th>Table</th><th>Table name</th><th class="tl-tt">Service</th><th>Line or branch</th><th>From</th><th>To</th><th>Miles</th><th class="tl-tt">Table date</th><th class="tl-tt">Zone</th><th></th></tr></thead><tbody id="tlRows"></tbody></table></div>
     <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center"><button type="button" class="small-btn" id="tlAddT">＋ Add a table</button><button type="button" class="small-btn" id="tlFill" title="Best guess from each table's name: “Main Line - Searsport to St. Leonard” gives Main Line, Searsport, St. Leonard. Only empty boxes are filled">Fill blanks from table names</button><span class="small muted" id="tlCount"></span></div>
     <label class="row small" id="tlDelBox" style="gap:6px;margin:6px 0 0" hidden><input type="checkbox" id="tlDel" checked> <span id="tlDelTxt"></span></label>`, "Save", async () => {
-    read(); fr = $("tlFr").checked; const delEmpty = fr && $("tlDel")?.checked;
+    read(); fr = $("tlFr").checked; const delEmpty = !!$("tlDel")?.checked && !$("tlDelBox").hidden;
     const u = used(); if (!u.length) return "Fill in at least one row.";
     for (const [i, x] of u.entries()) if (x.miles && !milesExpr(x.miles) && isNaN(parseFloat(x.miles))) return `Row ${i + 1}: miles should be a number (or a sum like 12.4+3.1).`;
     // new timetables (not freight only): one per table number and name not entered yet
     const made = [];
     if (!fr) {
       const seen = new Set();
-      for (const x of u) { if (!x.no && !x.title) continue; const k = `${x.no}|${x.title}`.toLowerCase(); if (seen.has(k) || tblFor(x.no, x.title)) continue; seen.add(k);
+      for (const x of u) { if (!x.no && !x.title) continue; if (x.service === "freight") continue; const k = `${x.no}|${x.title}`.toLowerCase(); if (seen.has(k) || tblFor(x.no, x.title)) continue; seen.add(k);
         const pd = x.date ? Core.parseMonthDate(x.date) : null; if (x.date && !pd) return `Table ${x.no || x.title}: type the date like September 24, 1944 (or leave it blank).`;
         made.push({ rows: [], marks: [], marksTodo: true, hosted: false, condensed: false, rr: r.abbrev, tableNo: x.no, page: x.page, title: x.title, ...(x.service ? { service: x.service } : {}), tableDateText: x.date, tableDate: pd?.iso || "", tableDatePrecision: pd?.precision || "", tz: x.tz || lastTz, basis: src.basis || "Standard time", notes: "", createdAt: new Date(Date.now() + made.length).toISOString() }); }
     }
     const old = g0.lines || [];
     const lines = u.map(x => { const e = milesExpr(x.miles); const l = { ...(x._i != null && old[x._i] ? old[x._i] : {}), tableNo: x.no, page: x.page, tableTitle: x.title, name: x.line, from: x.from, to: x.to, miles: e ? e.total : x.miles };
       if (!String(x.no || "").trim() && x.wno) l.workNo = x.wno; else delete l.workNo;
+      // a Freight row on a railroad with passenger trains is a freight-only line, not a timetable (Dylan, Dec 16)
+      if (!fr) { if (x.service === "freight") { l.freightOnly = true; l.service = "freight"; } else { delete l.freightOnly; delete l.service; } }
       for (const k of ["page", "tableTitle"]) if (!l[k]) delete l[k]; return l; });
     const g = { ...(rrGuide.get(key) || g0), lines };
     if (fr) { g.freightOnly = true; delete g.noTimes; } else delete g.freightOnly;
@@ -3237,7 +3240,7 @@ function tablesLinesDialog(r) {
       await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).set(g); rrGuide.set(key, g);
       for (const body of made) { const id = `${r.abbrev.replace(/[^A-Za-z0-9]/g, "")}-${String(body.tableNo).replace(/[^A-Za-z0-9]/g, "") || "x"}-${uid().slice(0, 4)}`; await S.db.doc(`${tablesPath()}/${id}`).set(body); }
       // service changed on tables already entered (not for a freight-only railroad: its tables are lines)
-      if (!fr) { const done = new Set(); for (const x of u) { const t = tblFor(x.no, x.title); if (!t || done.has(t.id)) continue; done.add(t.id); if ((t.service || "") === (x.service || "")) continue;
+      if (!fr) { const done = new Set(); for (const x of u) { const t = tblFor(x.no, x.title); if (!t || done.has(t.id)) continue; done.add(t.id); if ((t.service || "") === (x.service || "")) continue; if (x.service === "freight" && delEmpty && emptyTbls().includes(t)) continue;
         remember(`${tablesPath()}/${t.id}`, t); const tb = structuredClone(t); if (x.service) tb.service = x.service; else delete tb.service;
         const j = S.tables.findIndex(q => q.id === tb.id); if (j >= 0) S.tables[j] = tb; await saveTable(tb); nSvc++;
         if (tb.service === "mixed") for (const y of allTrainDocs()) if (y.tables?.[tb.id] && !y.copyOf && !(y.tags || []).includes("mixed")) { const w = edit(y.id); w.tags = [...(w.tags || []), "mixed"]; } } }
@@ -3256,12 +3259,12 @@ function tablesLinesDialog(r) {
     const n = used().length, nt = new Set(used().filter(x => x.no || x.title).map(x => `${x.no}|${x.title}`.toLowerCase())).size;
     $("tlCount").textContent = n ? `${n} line${n === 1 ? "" : "s"} on ${nt} table${nt === 1 ? "" : "s"}` : "";
     fr = $("tlFr").checked; document.querySelectorAll("#tlTable .tl-tt").forEach(c => c.hidden = fr);
-    const e = fr ? emptyTbls() : []; $("tlDelBox").hidden = !e.length;
+    const e = emptyTbls(); $("tlDelBox").hidden = !e.length;
     if (e.length) $("tlDelTxt").textContent = `Remove the ${e.length} empty timetable${e.length === 1 ? "" : "s"} already entered for these tables (${e.slice(0, 5).map(tlab).join(", ")}${e.length > 5 ? "…" : ""}): they're kept as lines instead`;
   }
   function draw(focus) {
     $("tlRows").innerHTML = rows.map((x, i) => { const same = i > 0 && rows[i - 1].no === x.no && rows[i - 1].title === x.title && (x.no || x.title);
-      return `<tr ${same ? `style="background:var(--accent-soft)"` : ""}><td>${cell(i, "page", "3.5em", "Page")}</td><td>${cell(i, "no", "3.5em", "No.")}</td><td>${cell(i, "title", "13em", "e.g. Main Line")}</td><td class="tl-tt"><select data-tl="${i}" data-tlk="service" aria-label="Service" title="The table's service: passenger trains, suburban/commuter (stations only) or freight only (stations only)">${T_SERVICE.map(([v]) => `<option value="${v}" ${v === (x.service || "") ? "selected" : ""}>${T_SERVICE_SHORT[v]}</option>`).join("")}</select></td><td>${cell(i, "line", "12em", "e.g. Conneaut Branch")}</td><td>${cell(i, "from", "9em", "From")}</td><td>${cell(i, "to", "9em", "To")}</td><td>${cell(i, "miles", "5em", "Mi.")}</td>
+      return `<tr ${same ? `style="background:var(--accent-soft)"` : ""}><td>${cell(i, "page", "3.5em", "Page")}</td><td>${cell(i, "no", "3.5em", "No.")}</td><td>${cell(i, "title", "13em", "e.g. Main Line")}</td><td class="tl-tt"><select data-tl="${i}" data-tlk="service" aria-label="Service" title="The table's service: passenger trains, suburban/commuter (stations only), or Freight: a freight-only line, kept as a line on the guide tab with no timetable">${T_SERVICE.map(([v]) => `<option value="${v}" ${v === (x.service || "") ? "selected" : ""}>${T_SERVICE_SHORT[v]}</option>`).join("")}</select></td><td>${cell(i, "line", "12em", "e.g. Conneaut Branch")}</td><td>${cell(i, "from", "9em", "From")}</td><td>${cell(i, "to", "9em", "To")}</td><td>${cell(i, "miles", "5em", "Mi.")}</td>
       <td class="tl-tt">${tblFor(x.no, x.title) ? `<span class="muted">entered</span>` : cell(i, "date", "8em", "e.g. October, 1970")}</td><td class="tl-tt">${tblFor(x.no, x.title) ? "" : `<select data-tl="${i}" data-tlk="tz" aria-label="Time zone">${TZS.map(z => `<option ${z === x.tz ? "selected" : ""}>${z}</option>`).join("")}</select>`}</td>
       <td class="rowbtns"><button type="button" class="ghost" data-tlsub="${i}" title="Another line under the same table" aria-label="Add a line under this table">＋</button><button type="button" class="ghost danger" data-tldel="${i}" aria-label="Remove row" ${rows.length === 1 ? "disabled" : ""}>✕</button></td></tr>`; }).join("");
     status();
@@ -4876,7 +4879,7 @@ function rrLinesHTML(r, g) {
     ${S.viewOnly ? (lines.length ? `<table class="sheet small"><thead><tr><th>Table</th><th>Line</th><th>Miles</th><th>From</th><th>To</th><th>Stations</th></tr></thead><tbody>${lines.map(l => `<tr><td>${esc(l.tableNo || "")}</td><td>${esc(l.name || "")}</td><td>${esc(l.miles || "")}</td><td>${esc(l.from || "")}</td><td>${esc(l.to || "")}</td><td>${(l.stations || []).length || ""}</td></tr>`).join("")}</tbody></table>` : `<p class="small muted">No lines entered.</p>`) : `
     ${lines.length ? `<table class="sheet small rrlines"><thead><tr><th>Table</th><th>Line or branch</th><th>Miles</th><th>From</th><th>To</th><th></th><th></th></tr></thead><tbody>${lines.map((l, i) => { const t = deskT(l), open = rrOpenLines.has(i); return `<tr>
       <td>${inp(i, "tableNo", l.tableNo, "No.", "4.5em")}</td><td>${inp(i, "name", l.name, "e.g. Searsport Branch", "12em")}</td><td>${inp(i, "miles", l.miles, "Miles", "5em")}</td><td>${inp(i, "from", l.from, "From", "12em")}</td><td>${inp(i, "to", l.to, "To", "12em")}</td>
-      <td style="white-space:nowrap">${t && lines.findIndex(o => deskT(o) === t) !== i ? `<span class="muted">″ ${esc(tlab(t))}</span>` : t ? `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: S.sourceId, table: t.id, train: "", mode: "grid" }))}'>${esc(tlab(t))}</button>` : `<span class="muted">${l.tableTitle || l.page ? esc([l.tableTitle, l.page ? "p. " + l.page : ""].filter(Boolean).join(", ")) : l.tableNo ? "no table entered" : "no passenger table"}</span>`} · <button class="linkish" data-lnst="${i}">${open ? "Hide stations" : `Stations${(l.stations || []).length ? ` (${l.stations.length})` : ""}`}</button></td>
+      <td style="white-space:nowrap">${t && lines.findIndex(o => deskT(o) === t) !== i ? `<span class="muted">″ ${esc(tlab(t))}</span>` : t ? `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: S.sourceId, table: t.id, train: "", mode: "grid" }))}'>${esc(tlab(t))}</button>` : `<span class="muted">${l.tableTitle || l.page ? esc([l.tableTitle, l.page ? "p. " + l.page : ""].filter(Boolean).join(", ")) : l.freightOnly ? "freight only" : l.tableNo ? "no table entered" : "no passenger table"}</span>`} · <button class="linkish" data-lnst="${i}">${open ? "Hide stations" : `Stations${(l.stations || []).length ? ` (${l.stations.length})` : ""}`}</button></td>
       <td class="rowbtns"><button class="ghost" data-lnsub="${i}" title="Add another line or branch under ${l.tableNo ? "Table " + esc(l.tableNo) : "this table"}" aria-label="Add a line under the same table">＋</button><button class="ghost" data-lnmove="${i}" data-by="-1" aria-label="Move up" ${i ? "" : "disabled"}>↑</button><button class="ghost" data-lnmove="${i}" data-by="1" aria-label="Move down" ${i < lines.length - 1 ? "" : "disabled"}>↓</button><button class="ghost danger" data-lndel="${i}" aria-label="Remove line">✕</button></td></tr>
       ${open ? `<tr class="lnst"><td colspan="7">${rrStationsHTML(l, i, t)}</td></tr>` : ""}`; }).join("")}</tbody></table>` : ""}
     ${lines.length ? `<label class="row small" style="gap:6px;margin:6px 0 0"><input type="checkbox" id="lnSum" ${g.milesFromLines ? "checked" : ""}> Route miles = the sum of these lines <span class="muted">(${esc(linesMiles(g))} mi.${g.milesFromLines ? "" : g.miles ? `; route miles typed now: ${esc(g.miles)}` : ""})</span></label>` : ""}
