@@ -143,14 +143,17 @@ const MapCore = (() => {
       const k = (r.source || "") + "|" + r.train_id;
       if (!by.has(k)) by.set(k, { key: k, id: r.train_id, section: r.section || "", base: r.section ? String(r.train_id).replace(/\s*\([^)]*\)\s*$/, "") : r.train_id, color: /^#[0-9a-f]{6}$/i.test(r.rr_color || "") ? r.rr_color : "", lineNames: String(r.lines || "").split(/[;\n]+/).map(x => x.trim()).filter(Boolean), source: r.source || "", sourceDate: r.source_date || "", rr: r.rr || "", rrName: r.railroad || "", no: r.train_no || "", name: r.train_name || "", alsoCalled: r.also_called || "", names: r.names || "", combo: r.runs_with || "", comboLead: r.run_lead === "1", freq: r.frequency || "", consist: r.consist || "", notes: r.train_notes || "", tables: new Set(), status: r.status || "", from: r.continues_from || "", to: r.continues_as || "", stops: [] });
       const t = by.get(k); (r.tables || "").split(/;\s*/).filter(Boolean).forEach(x => t.tables.add(x));
-      t.stops.push({ seq: +r.stop_sequence || t.stops.length + 1, sid: r.station_id, name: r.station || r.station_id, town: r.city || "", state: r.state || "", arr: r.arrival || "", dep: r.departure || "", tz: r.tz || "ET", arrTz: r.arrival_tz || r.tz || "ET", depTz: r.departure_tz || r.tz || "ET", mark: r.mark || "", markMeaning: r.mark_meaning || "", notes: r.stop_notes || "", shared: r.stop_section === "shared", sdays: r.stop_days || "", via: String(r.via || "").split(/;\s*/).filter(Boolean), tables: (r.tables || "").split(/;\s*/).filter(Boolean) });
+      const ign = /^(yes|true|1)$/i.test(String(r.time_ignored || "").trim());
+      t.stops.push({ ign, miles: parseFloat(r.miles), printed: ign ? [r.arrival, r.departure].filter(Boolean).join("/") : "", seq: +r.stop_sequence || t.stops.length + 1, sid: r.station_id, name: r.station || r.station_id, town: r.city || "", state: r.state || "", arr: ign ? "" : r.arrival || "", dep: ign ? "" : r.departure || "", tz: r.tz || "ET", arrTz: r.arrival_tz || r.tz || "ET", depTz: r.departure_tz || r.tz || "ET", mark: r.mark || "", markMeaning: r.mark_meaning || "", notes: r.stop_notes || "", shared: r.stop_section === "shared", sdays: r.stop_days || "", via: String(r.via || "").split(/;\s*/).filter(Boolean), tables: (r.tables || "").split(/;\s*/).filter(Boolean) });
       if (!t.links) { const lk = (txt, dir, kind) => String(txt || "").split(/;\s*/).map(x => x.match(/^(.+?)(?: at (.+?) \((\S+)\))?$/)).filter(m => m && m[1].trim()).map(m => ({ id: m[1].trim(), sid: m[3] || "", at: m[2] || "", dir, kind }));
         t.links = [...lk(r.continues_from, "from", "cars"), ...lk(r.continues_as, "to", "cars"), ...lk(r.connects_from, "from", "conn"), ...lk(r.connects_to, "to", "conn")]; t.tags = String(r.tags || "").split(/;\s*/).filter(Boolean); }
     }
     const out = [];
     for (const t of by.values()) {
       t.stops.sort((a, b) => a.seq - b.seq);
-      t.stops = t.stops.filter(s => toMin(s.arr) != null || toMin(s.dep) != null);
+      // a stop whose printed time can't be right (Desk: "Time off") is kept without its time; unroll puts it between its neighbours
+      t.stops = t.stops.filter(s => s.ign || toMin(s.arr) != null || toMin(s.dep) != null);
+      if (t.stops.filter(s => !s.ign).length < 2) continue;
       if (t.stops.length < 2) continue;
       // stations entered top-to-bottom for a train that reads upward: times run backwards, so flip
       const seq = t.stops.flatMap(s => [[s.arr, s.arrTz], [s.dep, s.depTz]].filter(x => toMin(x[0]) != null).map(([x, z]) => toMin(x) + (TZ_OFF[z || s.tz] ?? 0)));
@@ -178,6 +181,23 @@ const MapCore = (() => {
     let prev = null, add = 0;
     const step = (hhmm, tz, shift = 0) => { const m = toMin(hhmm); if (m == null) return null; let et = m + shift + (TZ_OFF[tz] ?? 0) + add; if (prev != null && et < prev - 5) { add += 1440; et += 1440; } prev = et; return et; };
     for (const s of t.stops) { s.arrAbs = step(s.arr, s.arrTz || s.tz, s.shiftArr); s.depAbs = step(s.dep, s.depTz || s.tz, s.shiftDep); if (s.arrAbs == null) s.arrAbs = s.depAbs; if (s.depAbs == null) s.depAbs = s.arrAbs; }
+    // stops whose time is ignored: placed at the average speed between the timed stops either side (by miles where the
+    // table gives them, else evenly), with a one-minute stop; one at either end of the run, with nothing to go by, is dropped
+    if (t.stops.some(s => s.ign)) {
+      const timed = i => t.stops[i] && !t.stops[i].ign;
+      for (let i = 0; i < t.stops.length; i++) {
+        if (!t.stops[i].ign) continue;
+        let a = i - 1; while (a >= 0 && !timed(a)) a--;
+        let b = i + 1; while (b < t.stops.length && !timed(b)) b++;
+        if (a < 0 || b >= t.stops.length) { t.stops[i].drop = true; continue; }
+        const p = t.stops[a], n = t.stops[b], s = t.stops[i];
+        const span = Math.abs(n.miles - p.miles), part = Math.abs(s.miles - p.miles);
+        const f = span > 0 && part > 0 && part < span ? part / span : (i - a) / (b - a);
+        const t0 = p.depAbs ?? p.arrAbs, t1 = n.arrAbs ?? n.depAbs, mid = t0 + (t1 - t0) * f;
+        s.arrAbs = Math.max(t0, mid - 0.5); s.depAbs = Math.min(t1, mid + 0.5);
+      }
+      t.stops = t.stops.filter(s => !s.drop);
+    }
     // a minute's stop at every regular station given one time, so trains visibly pause (not at "on signal" / "on notice" stops)
     const flag = s => /on signal|on notice|notice to (the )?(agent|conductor)/i.test(s.markMeaning || "");
     for (let i = 1; i < t.stops.length - 1; i++) {
