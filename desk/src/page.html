@@ -4681,6 +4681,9 @@ async function renderFreightSheet(el, src0, onDate) {
   const rows0 = S.railroads.filter(r => G(r).pages || frNew.includes(r.id) || (rrFreightOn(r, onDate, src.id) && (rrActiveOn(r, onDate) || G(r).freightOnly)));
   const rows = [...rows0.filter(r => !frNew.includes(r.id)).sort((a, b) => ((pgOf(a)?.[0] ?? 1e9) - (pgOf(b)?.[0] ?? 1e9)) || rrLabel(a).localeCompare(rrLabel(b))),
     ...frNew.map(id => rows0.find(r => r.id === id)).filter(Boolean)];
+  const showDone = LS.get("frShowDone", false), byPg = new Map();
+  for (const r of rows) { const p = pgOf(r)?.[0] ?? null; if (!byPg.has(p)) byPg.set(p, []); byPg.get(p).push(r); }
+  const donePages = new Set([...byPg].filter(([p, rs]) => p != null && rs.every(r => (rrGuide.get(`${src.id}|${r.id}`)?.sheetDone || "") === "y")).map(([p]) => p));
   const usedSet = new Set(); for (const t of S.tables) usedSet.add(t.rr); for (const id of new Set([...S.trains.keys(), ...S.work.keys()])) { const t = trainDoc(id); if (t) { usedSet.add(trRR(t)); for (const c of [...(t.throughFrom || []), ...(t.throughTo || [])]) if (c?.rr) usedSet.add(c.rr); } }
   const cell = (id, k, v, ph, w, ro) => ro ? `<span title="Used on tables or trains, so the code can't change">${esc(v || "")}</span>` : `<input data-fr="${esc(id)}" data-frk="${k}"${k === "rrType" ? ` list="rrTypeList"` : ""} value="${esc(v || "")}" placeholder="${esc(id ? "" : ph)}" autocomplete="off" style="width:${w}">`;
   const row = (r, x) => `<tr data-frrow="${esc(r ? r.id : "")}">
@@ -4688,6 +4691,7 @@ async function renderFreightSheet(el, src0, onDate) {
       <td>${cell(r ? r.id : "", "abbrev", x.abbrev, r ? "" : "auto", "5.5em", r && usedSet.has(r.abbrev))}${r?.mark ? ` <span class="muted small" title="Reporting mark (another railroad has it as its code)">${esc(r.mark)}</span>` : ""}</td><td>${cell(r ? r.id : "", "rrType", x.rrType, "Terminal…", "8em")}</td><td>${cell(r ? r.id : "", "geography", x.geography, "e.g. Aberdeen–Star", "18em")}</td>
       <td>${cell(r ? r.id : "", "states", x.states, "N.C.", "7em")}</td><td style="white-space:nowrap">${r && G(r).milesFromLines ? `<span title="The total of its lines (Σ to change them; they're on its guide tab too)">${esc(x.miles)} <span class="muted small">${(G(r).lines || []).length} line${(G(r).lines || []).length === 1 ? "" : "s"}</span></span>` : cell(r ? r.id : "", "miles", x.miles, "Mi.", "5em")}${r ? `<button class="ghost" tabindex="-1" data-frtog="${esc(r.id)}" title="Its lines and tables in this guide, under this row; route miles = their total" aria-label="Lines">${frLinesOpen(r) ? "▾" : "▸"} ${(G(r).lines || []).length || "＋"}</button>` : ""}</td>
       <td style="white-space:nowrap">${r ? svcCell(r) : ""}</td>
+      <td>${r ? doneCell(r) : ""}</td>
       <td class="rowbtns" style="white-space:nowrap">${r ? `<button class="ghost" tabindex="-1" data-fropen="${esc(r.id)}" title="Open its record" aria-label="Open its record">↗</button>${G(r).freightOnly ? `<button class="ghost danger" tabindex="-1" data-frdel="${esc(r.id)}" title="${usedSet.has(r.abbrev) ? "Take it off this sheet (the railroad stays)" : "Take it off this sheet; a railroad with nothing else entered is deleted (Undo brings it back)"}" aria-label="Remove">✕</button>` : ""}` : ""}</td></tr>`;
   // Service: freight only in this guide, or passenger (mixed included) with a button into its tables, one at a time
   const recFreight = r => r.kind === "freight" || (!!onDate && !!rrDate(r.passengerEnd, true) && rrDate(r.passengerEnd, true) < onDate);
@@ -4710,9 +4714,13 @@ async function renderFreightSheet(el, src0, onDate) {
   // a railroad's lines (its tables kept as lines when freight only, its main line and branches), edited under its row
   const frLinesOpen = r => frOpen.has(r.id) || (rrFreightOn(r, onDate, src.id) && (G(r).lines || []).length > 1 && !frShut.has(r.id));
   const linesRow = r => { const ls = G(r).lines || []; const c = (i, k, w, ph) => `<input data-fl="${esc(r.id)}" data-fli="${i}" data-flk="${k}" value="${esc(ls[i]?.[k] || "")}" placeholder="${ph}" autocomplete="off" style="width:${w}">`;
-    return `<tr class="frlines" data-frlines="${esc(r.id)}"><td></td><td colspan="8"><table class="sheet small" style="margin:2px 0 6px"><thead><tr><th>Table</th><th>Page</th><th>Table name</th><th>Line or branch</th><th>From</th><th>To</th><th>Miles</th><th></th></tr></thead><tbody>
+    return `<tr class="frlines" data-frlines="${esc(r.id)}"><td></td><td colspan="9"><table class="sheet small" style="margin:2px 0 6px"><thead><tr><th>Table</th><th>Page</th><th>Table name</th><th>Line or branch</th><th>From</th><th>To</th><th>Miles</th><th></th></tr></thead><tbody>
       ${ls.map((l, i) => `<tr>${l.freightOnly === false || !rrFreightOn(r, onDate, src.id) && l.tableNo && S.tables.some(t => t.rr === r.abbrev && t.tableNo === l.tableNo) ? `<td>${esc(l.tableNo || "")}</td><td>${esc(l.page || "")}</td><td class="muted">${esc(l.tableTitle || "")}</td>` : `<td>${c(i, "tableNo", "3.5em", "No.")}</td><td>${c(i, "page", "3.5em", "p.")}</td><td>${c(i, "tableTitle", "14em", "as printed")}</td>`}<td>${c(i, "name", "12em", "Main line")}</td><td>${c(i, "from", "10em", "")}</td><td>${c(i, "to", "10em", "")}</td><td>${c(i, "miles", "4em", "")}</td><td><button class="ghost danger" tabindex="-1" data-fldel="${esc(r.id)}" data-fli="${i}" aria-label="Remove this line">✕</button></td></tr>`).join("")}
       </tbody></table><button class="small-btn" data-fladd="${esc(r.id)}" style="margin-bottom:6px">＋ Line or table</button></td></tr>`; };
+  // Done on this sheet (Dylan, Dec 20): Y done, P in progress, N not yet; a page whose railroads are all Y is hidden unless "Show finished pages"
+  const DONE = [["", "N"], ["p", "P"], ["y", "Y"]];
+  const doneOf = r => G(r).sheetDone || "";
+  const doneCell = r => `<select data-frdone="${esc(r.id)}" style="width:auto" title="Done with it on this sheet? Y done, P in progress, N not yet (type the letter)">${DONE.map(([k, l]) => `<option value="${k}" ${doneOf(r) === k ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const vals = r0 => { const r = { ...r0, ...(frPend.get(r0.id) || {}) }; return { pages: G(r).pages || "", name: r.name || r.common || "", abbrev: r.abbrev, rrType: r.rrType || "", geography: r.geography || "", states: r.states || "", miles: G(r).miles || "" }; };
   el.innerHTML = `
     <div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><div class="row" style="gap:12px;align-items:baseline"><h2 style="margin:0">Railroads</h2>${rrViewSwitch()}</div><span class="small muted" id="frSaved"></span></div></div>
@@ -4720,8 +4728,9 @@ async function renderFreightSheet(el, src0, onDate) {
       <h2 style="margin:0 0 4px">Every railroad in ${esc(src.name)}, in Guide order</h2>
       <p class="small muted" style="margin:0 0 8px">One row per railroad, grouped by page. Freight-only railroads: confirm what the Guide prints and move on; ▸ opens its lines and tables (as lines) right under the row, ＋ to add more. Passenger railroads: <b>Start tables →</b> adds its tables one at a time, each from the nearest guide's table (or its successor's) with the trains you pick. One row per railroad the Guide lists. Route miles can be typed as a sum (12.4+3.1), or use Σ to open its Tables and lines sheet (tables, main line and each branch, as on its guide tab): those are its lines on its guide tab, and its route miles their total. Type in the last row to add one; changes save as you type. Enter moves down a row, and a new row starts on the page of the one above. Name, place and states go on the railroad's record; miles and pages are this guide's. Railroads whose passenger service ended before ${esc(src.dateText || onDate || "this guide")} show here too, unless they were gone by then.</p>
       ${S.viewOnly ? `<table class="sheet small"><thead><tr><th>Pages</th><th>Railroad</th><th>Code</th><th>Type</th><th>Where it runs</th><th>States</th><th>Miles</th><th>Service</th></tr></thead><tbody>${rows.map(r => { const x = vals(r); return `<tr><td>${esc(x.pages)}</td><td>${esc(x.name)}</td><td>${esc(x.abbrev)}</td><td>${esc(x.rrType)}</td><td>${esc(x.geography)}</td><td>${esc(x.states)}</td><td>${esc(x.miles)}</td><td>${esc((SVC_KINDS.find(k => k[0] === G(r).service) || [, rrFreightOn(r, onDate, src.id) ? "Freight only" : "Passenger"])[1])}</td></tr>`; }).join("") || `<tr><td colspan="8" class="muted">None listed yet.</td></tr>`}</tbody></table>` : `
-      <div style="overflow:auto"><table class="sheet small" id="frTable"><thead><tr><th>Pages</th><th>Railroad (as printed)</th><th title="The code used on tables; made from the name if left blank">Code</th><th title="Terminal, Switching, Freight... pick one or type your own; commas for more than one">Type</th><th>Where it runs</th><th>States</th><th>Route miles</th><th>Service</th><th></th></tr></thead>
-        <tbody>${(() => { let last = null; return rows.map(r => { const p = pgOf(r)?.[0] ?? null, brk = p !== last && !frNew.includes(r.id); last = p; return (brk ? `<tr class="pgbreak"><td colspan="9">${p == null ? "No page yet" : `Page ${p}`}</td></tr>` : "") + row(r, vals(r)) + (frLinesOpen(r) ? linesRow(r) : ""); }).join(""); })()}${row(null, { ...frBlank, pages: frBlank.pages || (rows.length ? G(rows[rows.length - 1]).pages || "" : "") })}</tbody></table></div>
+      <label class="row small" style="gap:6px;margin:0 0 6px"><input type="checkbox" id="frShowDone" ${showDone ? "checked" : ""}> Show finished pages${donePages.size ? ` <span class="muted">(${donePages.size} page${donePages.size === 1 ? "" : "s"} finished, ${[...donePages].reduce((a, p) => a + byPg.get(p).length, 0)} railroads${showDone ? "" : " hidden"})</span>` : ""}</label>
+      <div style="overflow:auto"><table class="sheet small" id="frTable"><thead><tr><th>Pages</th><th>Railroad (as printed)</th><th title="The code used on tables; made from the name if left blank">Code</th><th title="Terminal, Switching, Freight... pick one or type your own; commas for more than one">Type</th><th>Where it runs</th><th>States</th><th>Route miles</th><th>Service</th><th title="Done with it on this sheet: Y, P (in progress), N">Done</th><th></th></tr></thead>
+        <tbody>${(() => { let last = null; return rows.filter(r => showDone || frNew.includes(r.id) || !donePages.has(pgOf(r)?.[0] ?? null)).map(r => { const p = pgOf(r)?.[0] ?? null, brk = p !== last && !frNew.includes(r.id); last = p; return (brk ? `<tr class="pgbreak"><td colspan="10">${p == null ? "No page yet" : `Page ${p}`}${donePages.has(p) ? " ✓" : ""}</td></tr>` : "") + row(r, vals(r)) + (frLinesOpen(r) ? linesRow(r) : ""); }).join(""); })()}${row(null, { ...frBlank, pages: frBlank.pages || (rows.length ? G(rows[rows.length - 1]).pages || "" : "") })}</tbody></table></div>
       ${rrTypeList()}<p class="small muted" id="frMsg" style="margin:6px 0 0">${rows.length} railroad${rows.length === 1 ? "" : "s"}</p>`}
     </div>`;
   wireRRView(el);
@@ -4853,12 +4862,24 @@ async function renderFreightSheet(el, src0, onDate) {
       const kk = e.key.toLowerCase();
       if (SVC_KEYS[kk] || kk === "m") { e.preventDefault(); setSvc(sel, kk === "m" ? (sel.value === "mixed" ? "mixedPaper" : "mixed") : SVC_KEYS[kk]); return; }
       if ((e.key === "Enter" || e.key === " ") && sel.value === "") { e.preventDefault(); const sg = sugg(S.railroads.find(x => x.id === sel.dataset.frsvc)); if (sg) setSvc(sel, sg); return; }
-      if (e.key === "Tab" && !e.shiftKey) {   // on to the next railroad (its first box), past its lines if they're open
-        const trs = [...el.querySelectorAll("#frTable > tbody > tr[data-frrow]")], i = trs.findIndex(t => t.dataset.frrow === sel.dataset.frsvc);
+    });
+  });
+  // Done: Y / P / N typed, saved at once; Tab from it goes on to the next railroad's first box
+  el.querySelectorAll("[data-frdone]").forEach(sel => {
+    const r = S.railroads.find(x => x.id === sel.dataset.frdone);
+    const setDone = v => { const key = `${src.id}|${r.id}`, g = { ...(rrGuide.get(key) || {}) }; remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null);
+      if (v) g.sheetDone = v; else delete g.sheetDone; rrGuide.set(key, g); sel.value = v; saveOne(r, true); };
+    sel.onchange = () => setDone(sel.value);
+    sel.addEventListener("keydown", e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const kk = e.key.toLowerCase(); if (kk === "y" || kk === "p" || kk === "n") { e.preventDefault(); setDone(kk === "n" ? "" : kk); return; }
+      if (e.key === "Tab" && !e.shiftKey) {
+        const trs = [...el.querySelectorAll("#frTable > tbody > tr[data-frrow]")], i = trs.findIndex(t => t.dataset.frrow === r.id);
         const nx = trs[i + 1]?.querySelector("input"); if (nx) { e.preventDefault(); nx.focus(); nx.select?.(); }
       }
     });
   });
+  if ($("frShowDone")) $("frShowDone").onchange = e => { LS.set("frShowDone", e.target.checked); renderFreightSheet(el, src0, onDate); };
   const wireWalk = b => b.onclick = () => { LS.set("walkRR", b.dataset.frwalk); LS.set("rrView", "walk"); LS.set("frScroll", window.scrollY); walkStep = null; renderRailroads(); };
   el.querySelectorAll("[data-frwalk]").forEach(wireWalk);
   // lines under a row
