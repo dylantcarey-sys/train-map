@@ -4604,6 +4604,9 @@ async function renderTableWalk(el, src, r) {
         <label class="f"><span>Table number here</span><input id="wkNo" autocomplete="off"></label>
         <label class="f" style="grid-column:span 2"><span>Table name here</span><input id="wkTitle" autocomplete="off"></label>
         <label class="f"><span>Page</span><input id="wkPage" value="${esc(lastPage)}" autocomplete="off"></label>
+        <label class="f" style="grid-column:span 2"><span>Line or branch</span><input id="wkLine" autocomplete="off" placeholder="from the table name"></label>
+        <label class="f"><span>From</span><input id="wkLFrom" autocomplete="off"></label>
+        <label class="f"><span>To</span><input id="wkLTo" autocomplete="off"></label>
         <label class="f" style="grid-column:span 2"><span>Table date</span><input id="wkDate" placeholder="e.g. October 27, 1968" autocomplete="off"></label>
         <label class="row small" style="gap:6px;align-self:end;grid-column:span 2"><input type="checkbox" id="wkNoDate"> No date printed</label>
       </div>
@@ -4620,8 +4623,14 @@ async function renderTableWalk(el, src, r) {
   el.querySelectorAll("[data-wkmore]").forEach(b => b.onclick = () => { const t = S.tables.find(x => x.id === b.dataset.wkmore); walkStep = { rid: r.id, tid: t.id, from: t.carriedFrom.table || t.id }; renderTableWalk(el, src, r); });
   if (S.viewOnly) return;
   if ($("wkFrom")) {
+    // line name and ends guessed from the table name (guessLine, as Tables and lines does), until typed over
+    const LN = [["wkLine", "name"], ["wkLFrom", "from"], ["wkLTo", "to"]], lnTyped = new Set();
+    const guessLn = () => { const gs = guessLine($("wkTitle").value.replace(/\s*[-–—,]?\s*\b(?:east|west|north|south)bound\b\.?\s*$/i, "")); for (const k of ["from", "to"]) if (/,/.test(gs[k] || "")) { const ps = gs[k].split(/\s*,\s*/).filter(Boolean); gs[k] = k === "from" ? ps[0] : ps[ps.length - 1]; }   // "Chicago, St. Paul-Minneapolis, Portland, Seattle": Chicago to Seattle
+    for (const [id, k] of LN) if (!lnTyped.has(id)) $(id).value = gs[k] || ""; };
+    for (const [id] of LN) $(id).addEventListener("input", () => lnTyped.add(id));
+    $("wkTitle").addEventListener("input", guessLn);
     const fill = () => { const v = $("wkFrom").value, o = v === "new" ? null : opts[+v];
-      $("wkNo").value = o ? o.t.tableNo || "" : ""; $("wkTitle").value = o ? o.t.title || "" : "";
+      $("wkNo").value = o ? o.t.tableNo || "" : ""; $("wkTitle").value = o ? o.t.title || "" : ""; lnTyped.clear(); guessLn();
       $("wkMsg").textContent = o ? (usedHere(o) ? "Already started from once here: another part of it can still be added." : "") : "Opens the usual New table window.";
       $("wkAdd").textContent = o ? "Add the table and pick its trains →" : "New table…"; };
     $("wkFrom").onchange = fill; fill();
@@ -4640,6 +4649,14 @@ async function renderTableWalk(el, src, r) {
         else await carryTable(other, t, "start", $("wkPage").value, pd ? { text: dt, iso: pd.iso, precision: pd.precision } : null, r, { tableNo: $("wkNo").value, title: $("wkTitle").value, noDate: $("wkNoDate").checked, only: new Set(), tid });
       } catch (e) { $("wkMsg").textContent = "Couldn't add it: " + (e?.message || e); $("wkAdd").disabled = false; return; }
       for (let w = 0; w < 30 && !S.tables.some(x => x.id === tid.value); w++) await new Promise(res => setTimeout(res, 100));
+      // its line on the railroad's guide section: table, page, name and ends as set here, longest mileage from its rows
+      const nt = S.tables.find(x => x.id === tid.value);
+      if (nt) { const key = `${src.id}|${r.id}`, gx = { ...(rrGuide.get(key) || {}) }, lines = [...(gx.lines || [])];
+        if (!lines.some(l => tableForLine(l, S.tables.filter(q => q.rr === r.abbrev)) === nt)) {
+          const mi = Math.max(0, ...(nt.rows || []).map(q => parseFloat(String(q.miles || "").replace(/,/g, "")) || 0));
+          lines.push({ tableNo: String(nt.tableNo || ""), ...(nt.title ? { tableTitle: nt.title } : {}), ...(nt.page ? { page: String(nt.page) } : {}), name: $("wkLine").value.trim(), from: $("wkLFrom").value.trim(), to: $("wkLTo").value.trim(), miles: mi ? String(mi) : "" });
+          gx.lines = lines; rrGuide.set(key, gx); S.db.doc(`sources/${src.id}/rrpages/${r.id}`).set(gx).catch(() => notice("Couldn't save the table's line."));
+        } }
       walkStep = { rid: r.id, tid: tid.value, from: o.t.id }; renderTableWalk(el, src, r);
     };
   }
@@ -4711,12 +4728,12 @@ async function renderFreightSheet(el, src0, onDate) {
   if (S.viewOnly) return;
   const msg = t => { $("frMsg").textContent = t; };
   const saveOne = (r, now) => {
-    $("frSaved").textContent = "Saving…"; clearTimeout(frTimers.get(r.id));
+    ($("frSaved") || {}).textContent = "Saving…"; clearTimeout(frTimers.get(r.id));
     frTimers.set(r.id, setTimeout(async () => {
       const cur = { ...(S.railroads.find(x => x.id === r.id) || r), ...(frPend.get(r.id) || {}) }; const pend = frPend.get(r.id);
       const { id, ...body } = cur; const key = `${src.id}|${id}`;
       const gb = Object.fromEntries(Object.entries(rrGuide.get(key) || {}).filter(([, v]) => v === true || (Array.isArray(v) ? v.length : String(v || "").trim())));
-      try { await S.db.doc(`railroads/${id}`).set(body); await S.db.doc(`sources/${src.id}/rrpages/${id}`).set(gb); $("frSaved").textContent = "Saved"; if (frPend.get(id) === pend) frPend.delete(id); } catch { $("frSaved").textContent = "Couldn't save"; }
+      try { await S.db.doc(`railroads/${id}`).set(body); await S.db.doc(`sources/${src.id}/rrpages/${id}`).set(gb); ($("frSaved") || {}).textContent = "Saved"; if (frPend.get(id) === pend) frPend.delete(id); } catch { ($("frSaved") || {}).textContent = "Couldn't save"; }
     }, now ? 0 : 600));
   };
   // redraw now (no waiting) and put the cursor in the box, so keys typed straight after land there
@@ -4744,8 +4761,8 @@ async function renderFreightSheet(el, src0, onDate) {
     remember(`railroads/${id}`, null); remember(`sources/${src.id}/rrpages/${id}`, null);
     // shown at once (so typing carries on into its next box); saved behind
     rrGuide.set(`${src.id}|${id}`, g); if (!S.railroads.some(x => x.id === id)) S.railroads.push({ ...body, id }); frNew.push(id);
-    $("frSaved").textContent = "Saving…";
-    Promise.all([S.db.doc(`railroads/${id}`).set(body), S.db.doc(`sources/${src.id}/rrpages/${id}`).set(g)]).then(() => { if ($("frSaved")) $("frSaved").textContent = "Saved"; }).catch(() => notice(`Couldn't save ${esc(name)}. Check your connection and type it again.`));
+    ($("frSaved") || {}).textContent = "Saving…";
+    Promise.all([S.db.doc(`railroads/${id}`).set(body), S.db.doc(`sources/${src.id}/rrpages/${id}`).set(g)]).then(() => { if ($("frSaved")) ($("frSaved") || {}).textContent = "Saved"; }).catch(() => notice(`Couldn't save ${esc(name)}. Check your connection and type it again.`));
     S.rrByAbbrev = new Map(S.railroads.map(r => [r.abbrev, r]));
     frBlank = { pages: frBlank.pages, name: "", abbrev: "", rrType: "", geography: "", states: "", miles: "" };
     redraw(thenKey ? id : "", thenKey || "name");
@@ -4813,15 +4830,37 @@ async function renderFreightSheet(el, src0, onDate) {
     });
   });
   // Service: freight only in this guide or passenger
-  el.querySelectorAll("[data-frsvc]").forEach(sel => sel.onchange = () => {
+  // Service by keyboard (Dylan, Dec 20): a letter picks it (F freight only, P passenger, M mixed and M again paper only, C commuter, E excursion;
+  // Enter or Space takes the faint suggestion), saved at once without redrawing, and Tab goes on to the next railroad's first box
+  const setSvc = (sel, v) => {
     const r = S.railroads.find(x => x.id === sel.dataset.frsvc); if (!r) return; const key = `${src.id}|${r.id}`, g = { ...(rrGuide.get(key) || {}) };
+    const k = SVC_KINDS.find(x => x[0] === v); if (!k) return;
     remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null);
-    const k = SVC_KINDS.find(x => x[0] === sel.value); if (!k) return;
     if (SVC_TRAINS.has(k[0])) { delete g.freightOnly; g.passenger = true; } else { g.freightOnly = true; delete g.noTimes; delete g.passenger; }
     if (k[0] === "f" || k[0] === "p") delete g.service; else g.service = k[0];
-    rrGuide.set(key, g); saveOne(r, true); renderFreightSheet(el, src0, onDate);
+    rrGuide.set(key, g); saveOne(r, true);
+    sel.querySelector('option[value=""]')?.remove(); sel.value = v; sel.style.fontStyle = ""; sel.style.color = ""; sel.title = k[2];
+    // the Start tables button follows the choice
+    const td = sel.parentElement, b = td.querySelector("[data-frwalk]");
+    if (SVC_TRAINS.has(v) && !b) { td.insertAdjacentHTML("beforeend", ` <button class="small-btn" tabindex="-1" data-frwalk="${esc(r.id)}" title="Add its tables one at a time">Start tables →</button>`); wireWalk(td.querySelector("[data-frwalk]")); }
+    if (!SVC_TRAINS.has(v) && b) b.remove();
+  };
+  const SVC_KEYS = { f: "f", p: "p", c: "commuter", e: "excursion" };
+  el.querySelectorAll("[data-frsvc]").forEach(sel => {
+    sel.onchange = () => setSvc(sel, sel.value);
+    sel.addEventListener("keydown", e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const kk = e.key.toLowerCase();
+      if (SVC_KEYS[kk] || kk === "m") { e.preventDefault(); setSvc(sel, kk === "m" ? (sel.value === "mixed" ? "mixedPaper" : "mixed") : SVC_KEYS[kk]); return; }
+      if ((e.key === "Enter" || e.key === " ") && sel.value === "") { e.preventDefault(); const sg = sugg(S.railroads.find(x => x.id === sel.dataset.frsvc)); if (sg) setSvc(sel, sg); return; }
+      if (e.key === "Tab" && !e.shiftKey) {   // on to the next railroad (its first box), past its lines if they're open
+        const trs = [...el.querySelectorAll("#frTable > tbody > tr[data-frrow]")], i = trs.findIndex(t => t.dataset.frrow === sel.dataset.frsvc);
+        const nx = trs[i + 1]?.querySelector("input"); if (nx) { e.preventDefault(); nx.focus(); nx.select?.(); }
+      }
+    });
   });
-  el.querySelectorAll("[data-frwalk]").forEach(b => b.onclick = () => { LS.set("walkRR", b.dataset.frwalk); LS.set("rrView", "walk"); LS.set("frScroll", window.scrollY); walkStep = null; renderRailroads(); });
+  const wireWalk = b => b.onclick = () => { LS.set("walkRR", b.dataset.frwalk); LS.set("rrView", "walk"); LS.set("frScroll", window.scrollY); walkStep = null; renderRailroads(); };
+  el.querySelectorAll("[data-frwalk]").forEach(wireWalk);
   // lines under a row
   el.querySelectorAll("[data-frtog]").forEach(b => b.onclick = () => { const id = b.dataset.frtog, r = S.railroads.find(x => x.id === id); if (frLinesOpen(r)) { frOpen.delete(id); frShut.add(id); } else { frOpen.add(id); frShut.delete(id); if (!(G(r).lines || []).length) addLine(r); } renderFreightSheet(el, src0, onDate); focusLine(id, (G(r).lines || []).length - 1); });
   const focusLine = (id, i, k = "tableNo") => setTimeout(() => { const f = el.querySelector(`[data-fl="${CSS.escape(id)}"][data-fli="${i}"][data-flk="${k}"]`) || el.querySelector(`[data-fl="${CSS.escape(id)}"][data-fli="${i}"][data-flk="name"]`); if (f) { f.focus(); f.select?.(); } }, 0);
