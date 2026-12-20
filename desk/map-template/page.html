@@ -60,7 +60,7 @@
   #count { color:var(--muted); font-size:12.5px; white-space:nowrap; }
   #info { position:absolute; top:12px; right:12px; width:300px; max-height:calc(100% - 110px); overflow:auto; background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 12px; box-shadow:0 2px 10px rgba(0,0,0,.12); display:none; z-index:5; font-size:13px; }
   #info h3 { margin:0 22px 2px 0; font-size:15px; }
-  #info .x { position:absolute; top:4px; right:6px; border:none; background:none; font-size:18px; padding:2px 6px; }
+  #info .x { position:sticky; top:-10px; float:right; margin:-6px -8px 0 4px; z-index:2; border:none; background:#fff; border-radius:6px; font-size:18px; padding:2px 6px; }
   #info table { border-collapse:collapse; width:100%; margin-top:6px; font-variant-numeric:tabular-nums; }
   #info td { padding:2px 4px; border-bottom:1px solid #eef1f4; vertical-align:top; }
   #info td.t { white-space:nowrap; text-align:right; }
@@ -92,7 +92,7 @@
     #clock small { display:none; }
     #bar #speed, #bar #count, #bar #fsBtn { display:none; }
     #info { left:8px; right:8px; top:auto; bottom:calc(104px + env(safe-area-inset-bottom)); width:auto; max-height:24dvh; font-size:13px; padding:8px 10px; }
-    #info .x { font-size:24px; padding:4px 10px; }
+    #info .x { font-size:24px; padding:4px 10px; top:-8px; }
     #loading { left:12px; right:12px; top:8px; }
     .esri-ui-top-left { top:44px !important; }
   }
@@ -252,7 +252,8 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   let dotsLayer = null, terminiLayer = null;
   map.addMany([linesLayer, routeLayer, gapLayer, selLayer]);
   map.addMany([trainsLayer, labelsLayer]);
-  const view = new MapView({ container: "viewDiv", map, center: [-77, 41.5], zoom: 6, constraints: { snapToZoom: false } });
+  // popups open by hand (below), so a tap on a train never also opens a station's popup on top of the train's details
+  const view = new MapView({ container: "viewDiv", map, center: [-77, 41.5], zoom: 6, constraints: { snapToZoom: false }, popupEnabled: false });
   view.ui.move("zoom", "top-left");
   const setBasemap = id => { map.basemap = id; map.basemap.load().catch(() => { if (id !== "osm") { $("basemap").value = "osm"; setBasemap("osm"); } }); };
   $("basemap").onchange = e => setBasemap(e.target.value);
@@ -697,12 +698,13 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     $("info").style.display = "block";
     if ($("follow").checked && p) view.goTo({ center: new Point({ x: p.x, y: p.y, spatialReference: WM }) }, { animate: false }).catch(() => {});
   }
-  $("infoClose").onclick = () => { S.selected = null; $("follow").checked = false; drawSelected(); renderList(); render(); };
+  $("infoClose").onclick = e => { e.stopPropagation(); view.closePopup?.(); S.selected = null; $("follow").checked = false; drawSelected(); renderList(); render(); };
   $("onlySel").onchange = () => render();
   view.on("click", async e => {
     const hit = await view.hitTest(e, { include: [trainsLayer] });
     const g = hit.results.find(r => r.graphic?.attributes?.key !== undefined);
-    if (g) select(g.graphic.attributes.key, false);
+    if (g) { view.closePopup?.(); select(g.graphic.attributes.key, false); }
+    else view.openPopup?.({ location: e.mapPoint, fetchFeatures: true });
   });
 
   // ---------- playback ----------
