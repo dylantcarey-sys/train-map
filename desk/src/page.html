@@ -3927,9 +3927,12 @@ async function buildRows(only) {
   const rows = [], rowTr = []; const rrName = ab => rrBizName(ab);
   const link = arr => arr.filter(c => c?.trainNo || c?.rr).map(c => `${c.rr || ""} ${c.trainNo || ""}${c.stationId ? " at " + (S.stById.get(c.stationId)?.name || c.stationId) + " (" + c.stationId + ")" : ""}`.replace(/\s+/g, " ").trim()).join("; ");
   const allEx = await allTrainsForExport(only), allTr = allEx.map(x => x.tr), tablesBySrc = new Map(allEx.map(x => [x.src.id, x.tables]));
+  for (const sid of new Set(allEx.map(x => x.src.id))) await loadRRPages(sid);
   for (const { src, tables, tr } of allEx) {
     const keys = Object.keys(tr.tables || {}).filter(k => tables.has(k));
     if (!keys.length) continue;
+    // a railroad whose mixed trains in this guide were paper only (Apache, Dylan Dec 19): kept in the Desk, left off the map
+    { const ab = tr.rr || tables.get(keys[0])?.rr, rid = S.rrByAbbrev?.get(ab)?.id; if (rid && rrGuide.get(`${src.id}|${rid}`)?.service === "mixedPaper") continue; }
     const order = [...tables.values()].sort((a, b) => (a.rr || "").localeCompare(b.rr || "") || Core.tableNoSort(a.tableNo, b.tableNo) || (a.title || "").localeCompare(b.title || "")).map(t => t.id);
     keys.sort((a, b) => order.indexOf(a) - order.indexOf(b));
     // trains with no number get an id of their own (otherwise every unnumbered PC shuttle would join into one "PC" train)
@@ -4454,6 +4457,15 @@ function rrCodeFor(name) {
 }
 let frBlank = { pages: "", name: "", abbrev: "", rrType: "", geography: "", states: "", miles: "" }, frTimers = new Map();
 const frNew = [], frPend = new Map(), frOpen = new Set(), frShut = new Set(), frSuggReady = new Set();
+// a railroad's service in one guide (its section): [value, label, meaning]. "f"/"p" are plain freightOnly / passenger; the rest also go in `service`
+const SVC_KINDS = [
+  ["f", "Freight only", "No passenger trains printed: its tables, if any, are kept as lines"],
+  ["p", "Passenger", "Passenger trains: tables and trains entered, mapped"],
+  ["mixed", "Mixed", "Mixed trains that really carried passengers (coach or regularly ridden caboose): entered on Mixed tables, shown on the map as mixed"],
+  ["commuter", "Commuter only", "Suburban service only: stations-only tables"],
+  ["mixedPaper", "Mixed, paper only", "The Guide prints a mixed-train schedule but no passengers were really carried (Apache): its tables kept as lines like a freight railroad, no trains; trains already entered stay in the Desk but are left out of the map export"],
+  ["excursion", "Excursion only", "Only an excursion schedule (dates and departures): freight only, schedule summarized in the section's notes"]];
+const SVC_TRAINS = new Set(["p", "mixed", "commuter"]);
 let walkStep = null;   // the table walk's table waiting for its trains: { rid, tid, srcId, from }   // frPend: sheet edits not saved yet, kept apart so a database refresh in between can't drop them   // railroads added on the sheet this visit: kept at the bottom, in the order typed, so the row you're on doesn't move
 // every railroad's pages in the open guide, typed from the Guide's index in one sheet (Dylan, Nov 21, 2026):
 // pages set Guide order, Home's next railroad and the page of each new or copied table. The nearest other guide's pages are shown alongside.
@@ -4666,14 +4678,18 @@ async function renderFreightSheet(el, src0, onDate) {
   // not set for this guide yet: suggested from the nearest guide (freight only there, or passenger tables there), else from its type
   const oth = carrySource(), othD = oth ? carryData(oth) : null; if (oth) loadRRPages(oth.id).then(() => { if (!frSuggReady.has(oth.id)) { frSuggReady.add(oth.id); renderFreightSheet(el, src0, onDate); } });
   const sugg = r => { const go = oth && rrGuide.get(`${oth.id}|${r.id}`);
+    if (go?.service && SVC_KINDS.some(k => k[0] === go.service)) return go.service;
+    if (/excursion|tourist/i.test(r.rrType || "") && !/passenger/i.test(r.rrType || "")) return "excursion";
     if (go?.freightOnly || (oth && rrFreightOn(r, oth.date, oth.id) && go?.pages)) return "f";
+    if (othD?.tables?.some(t => t.rr === r.abbrev) && othD.tables.filter(t => t.rr === r.abbrev && !isFreightTable(t)).every(t => t.service === "mixed" || t.service === "mixedStations")) return "mixed";
     if (othD?.tables?.some(t => t.rr === r.abbrev && !isFreightTable(t))) return "p";
     if (othD && !go?.pages && walkOptions(r, othD).length) return "p";   // gone by then, its successor's passenger tables (GN → BN)
     if (/terminal|switching|belt|industrial|logging|mining|bridge|freight/i.test(r.rrType || "") && !/passenger|commuter|interurban|tourist/i.test(r.rrType || "")) return "f";
     return ""; };
-  const svcSet = r => { if (rrFreightOn(r, onDate, src.id)) return "f"; return G(r).passenger || nTbl(r) ? "p" : ""; };
-  const svcCell = r => { const v = svcSet(r), sg = v ? "" : sugg(r), eff = v || sg, n = nTbl(r);
-    return `<select data-frsvc="${esc(r.id)}" ${recFreight(r) && !n ? "disabled title='Its record says freight only, or that its passenger service ended before this guide'" : ""} style="width:auto${v ? "" : ";font-style:italic;color:#80868b"}" title="${v ? "" : sg ? `Not set for this guide yet: ${sg === "f" ? "freight only" : "passenger"} in ${esc(oth?.name || "the nearest guide")}, or by its type. Pick to confirm.` : "Not set for this guide yet"}">${v ? "" : `<option value="" selected>${sg === "f" ? "Freight only?" : sg === "p" ? "Passenger?" : "—"}</option>`}<option value="f" ${v === "f" ? "selected" : ""}>Freight only</option><option value="p" ${v === "p" ? "selected" : ""}>Passenger</option></select>${eff === "p" ? ` <button class="small-btn" tabindex="-1" data-frwalk="${esc(r.id)}" title="Add its tables one at a time">${n ? `Tables (${n}) →` : "Start tables →"}</button>` : ""}`; };
+  // finer kinds (Dylan, Dec 20): mixed, commuter, excursion and "paper" mixed (printed, not run with passengers: Apache) in the section's `service`
+  const svcSet = r => { const sv = G(r).service; if (sv && SVC_KINDS.some(k => k[0] === sv)) return sv; if (rrFreightOn(r, onDate, src.id)) return "f"; return G(r).passenger || nTbl(r) ? "p" : ""; };
+  const svcCell = r => { const v = svcSet(r), sg = v ? "" : sugg(r), eff = v || sg, n = nTbl(r), lab = k => (SVC_KINDS.find(x => x[0] === k) || [, "—"])[1];
+    return `<select data-frsvc="${esc(r.id)}" ${recFreight(r) && !n ? "disabled title='Its record says freight only, or that its passenger service ended before this guide'" : ""} style="width:auto${v ? "" : ";font-style:italic;color:#80868b"}" title="${v ? esc(SVC_KINDS.find(x => x[0] === v)?.[2] || "") : sg ? `Not set for this guide yet: ${esc(lab(sg).toLowerCase())} in ${esc(oth?.name || "the nearest guide")}, or by its type. Pick to confirm.` : "Not set for this guide yet"}">${v ? "" : `<option value="" selected>${sg ? esc(lab(sg)) + "?" : "—"}</option>`}${SVC_KINDS.map(([k, l, t]) => `<option value="${k}" title="${esc(t)}" ${v === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${SVC_TRAINS.has(eff) ? ` <button class="small-btn" tabindex="-1" data-frwalk="${esc(r.id)}" title="Add its tables one at a time">${n ? `Tables (${n}) →` : "Start tables →"}</button>` : ""}`; };
   // a railroad's lines (its tables kept as lines when freight only, its main line and branches), edited under its row
   const frLinesOpen = r => frOpen.has(r.id) || (rrFreightOn(r, onDate, src.id) && (G(r).lines || []).length > 1 && !frShut.has(r.id));
   const linesRow = r => { const ls = G(r).lines || []; const c = (i, k, w, ph) => `<input data-fl="${esc(r.id)}" data-fli="${i}" data-flk="${k}" value="${esc(ls[i]?.[k] || "")}" placeholder="${ph}" autocomplete="off" style="width:${w}">`;
@@ -4686,7 +4702,7 @@ async function renderFreightSheet(el, src0, onDate) {
     <div class="card">
       <h2 style="margin:0 0 4px">Every railroad in ${esc(src.name)}, in Guide order</h2>
       <p class="small muted" style="margin:0 0 8px">One row per railroad, grouped by page. Freight-only railroads: confirm what the Guide prints and move on; ▸ opens its lines and tables (as lines) right under the row, ＋ to add more. Passenger railroads: <b>Start tables →</b> adds its tables one at a time, each from the nearest guide's table (or its successor's) with the trains you pick. One row per railroad the Guide lists. Route miles can be typed as a sum (12.4+3.1), or use Σ to open its Tables and lines sheet (tables, main line and each branch, as on its guide tab): those are its lines on its guide tab, and its route miles their total. Type in the last row to add one; changes save as you type. Enter moves down a row, and a new row starts on the page of the one above. Name, place and states go on the railroad's record; miles and pages are this guide's. Railroads whose passenger service ended before ${esc(src.dateText || onDate || "this guide")} show here too, unless they were gone by then.</p>
-      ${S.viewOnly ? `<table class="sheet small"><thead><tr><th>Pages</th><th>Railroad</th><th>Code</th><th>Type</th><th>Where it runs</th><th>States</th><th>Miles</th><th>Service</th></tr></thead><tbody>${rows.map(r => { const x = vals(r); return `<tr><td>${esc(x.pages)}</td><td>${esc(x.name)}</td><td>${esc(x.abbrev)}</td><td>${esc(x.rrType)}</td><td>${esc(x.geography)}</td><td>${esc(x.states)}</td><td>${esc(x.miles)}</td><td>${rrFreightOn(r, onDate, src.id) ? "Freight only" : "Passenger"}</td></tr>`; }).join("") || `<tr><td colspan="8" class="muted">None listed yet.</td></tr>`}</tbody></table>` : `
+      ${S.viewOnly ? `<table class="sheet small"><thead><tr><th>Pages</th><th>Railroad</th><th>Code</th><th>Type</th><th>Where it runs</th><th>States</th><th>Miles</th><th>Service</th></tr></thead><tbody>${rows.map(r => { const x = vals(r); return `<tr><td>${esc(x.pages)}</td><td>${esc(x.name)}</td><td>${esc(x.abbrev)}</td><td>${esc(x.rrType)}</td><td>${esc(x.geography)}</td><td>${esc(x.states)}</td><td>${esc(x.miles)}</td><td>${esc((SVC_KINDS.find(k => k[0] === G(r).service) || [, rrFreightOn(r, onDate, src.id) ? "Freight only" : "Passenger"])[1])}</td></tr>`; }).join("") || `<tr><td colspan="8" class="muted">None listed yet.</td></tr>`}</tbody></table>` : `
       <div style="overflow:auto"><table class="sheet small" id="frTable"><thead><tr><th>Pages</th><th>Railroad (as printed)</th><th title="The code used on tables; made from the name if left blank">Code</th><th title="Terminal, Switching, Freight... pick one or type your own; commas for more than one">Type</th><th>Where it runs</th><th>States</th><th>Route miles</th><th>Service</th><th></th></tr></thead>
         <tbody>${(() => { let last = null; return rows.map(r => { const p = pgOf(r)?.[0] ?? null, brk = p !== last && !frNew.includes(r.id); last = p; return (brk ? `<tr class="pgbreak"><td colspan="9">${p == null ? "No page yet" : `Page ${p}`}</td></tr>` : "") + row(r, vals(r)) + (frLinesOpen(r) ? linesRow(r) : ""); }).join(""); })()}${row(null, { ...frBlank, pages: frBlank.pages || (rows.length ? G(rows[rows.length - 1]).pages || "" : "") })}</tbody></table></div>
       ${rrTypeList()}<p class="small muted" id="frMsg" style="margin:6px 0 0">${rows.length} railroad${rows.length === 1 ? "" : "s"}</p>`}
@@ -4800,7 +4816,9 @@ async function renderFreightSheet(el, src0, onDate) {
   el.querySelectorAll("[data-frsvc]").forEach(sel => sel.onchange = () => {
     const r = S.railroads.find(x => x.id === sel.dataset.frsvc); if (!r) return; const key = `${src.id}|${r.id}`, g = { ...(rrGuide.get(key) || {}) };
     remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null);
-    if (sel.value === "f") { g.freightOnly = true; delete g.noTimes; delete g.passenger; } else if (sel.value === "p") { delete g.freightOnly; g.passenger = true; } else return;
+    const k = SVC_KINDS.find(x => x[0] === sel.value); if (!k) return;
+    if (SVC_TRAINS.has(k[0])) { delete g.freightOnly; g.passenger = true; } else { g.freightOnly = true; delete g.noTimes; delete g.passenger; }
+    if (k[0] === "f" || k[0] === "p") delete g.service; else g.service = k[0];
     rrGuide.set(key, g); saveOne(r, true); renderFreightSheet(el, src0, onDate);
   });
   el.querySelectorAll("[data-frwalk]").forEach(b => b.onclick = () => { LS.set("walkRR", b.dataset.frwalk); LS.set("rrView", "walk"); LS.set("frScroll", window.scrollY); walkStep = null; renderRailroads(); });
