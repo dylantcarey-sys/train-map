@@ -57,6 +57,8 @@ Stored in the artifact's database (edit with the ArtifactData tool, same URL). O
 
 ## Stations
 
+- In Dylan's ArcGIS Pro map the layers are named "Historic Passenger Stations" and "Historic Passenger Lines" (with spaces): use those names in arcpy scripts. The stations TZ field holds 2 characters, so Alaska is "HT" there; the Desk reads HT as AHT (station import, `TZ_OFF`).
+- Replacing the station list (Dec 20): a CSV with a TempID column swaps every station added in the Desk whose NEW-#### id is in it for its StationID, all at once (`remapMany`: tables, trains, railroad sections' station lists; then deletes the newstations docs). Ticked by default in the Stations dialog.
 - ArcGIS layer `Historic_Passenger_Stations` (key `StationID`). New stations: `StationID` = `"STN-" + Text($feature.OBJECTID, "00000")`, `StationLabel` = `Name (Town, State)`.
 - After adding stations in ArcGIS: export the layer to CSV, load it in the Desk (Stations → Replace the station list), then swap each NEW-#### station for its real one in the same dialog.
 

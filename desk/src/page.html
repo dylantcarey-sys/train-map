@@ -4010,6 +4010,7 @@ $("btnStations").onclick = () => {
     <p class="small muted" style="margin:0 0 6px">After changing stations in ArcGIS, export the layer (item page → Export Data → CSV) and load it here. Field names or aliases both work. Served-by fields and coordinates are read too. Your entries keep their station IDs.</p>
     <label class="f"><span>Station CSV</span><input type="file" id="dFile" accept=".csv,text/csv"></label>
     <p class="small" id="dFileInfo"></p>
+    ${ns.length ? `<label class="row small" style="gap:6px"><input type="checkbox" id="dSwapTemp" checked> Swap in the stations added here whose TempID is in the file (all at once)</label>` : ""}
   </fieldset>`, "Replace station list", async () => {
   const f = $("dFile").files[0]; if (!f) return "Choose a CSV file to replace the list, or press Cancel.";
   let rows; try { rows = Core.stationsFromCSV(await f.text()); } catch (e) { return e.message; }
@@ -4020,6 +4021,13 @@ $("btnStations").onclick = () => {
     await S.db.doc("stationlists/current").set({ chunks: n, count: rows.length, fileName: f.name, importedOn: new Date().toISOString().slice(0, 10) });
   } catch (e) { return "Couldn't save the station list: " + (e?.message || e?.code); }
   await loadStations();
+  // stations added here and now in the layer: matched by the TempID column and swapped in everywhere at once (Dylan, Dec 20)
+  if ($("dSwapTemp")?.checked) {
+    const map = new Map(); const have = new Set((S.newStations || []).map(n => n.id));
+    for (const r of rows) if (r[8] && have.has(r[8]) && !map.has(r[8])) map.set(r[8], Core.stationId(r[0]));
+    if (map.size) { notice(`Swapping in ${map.size} stations by TempID…`); try { const n = await remapMany(map); notice(`Swapped in ${map.size} stations by TempID (${n} records changed). ${(S.newStations || []).length} still added here.`); } catch (e) { notice("The TempID swap stopped partway: " + (e?.message || e?.code) + ". Load the file again to finish it."); } }
+    else notice("No TempIDs in the file matched the stations added here.");
+  }
   });
   $("dExportNew")?.addEventListener("click", () => exportNewStations());
   $("dExportNew1")?.addEventListener("click", () => exportNewStations(1));
@@ -4156,6 +4164,30 @@ function swapRowStation(r, newId) {
   renderEntry(); renderTrainList();
 }
 // replace a temporary station ID with its real StationID everywhere it was used
+// many NEW-#### stations at once (TempID swap): one pass over every source's tables, trains and railroad sections
+async function remapMany(map) {
+  let changed = 0; const m = id => map.get(id) || id;
+  for (const src of S.sources) {
+    const [tq, rq, pq] = await Promise.all([S.db.collection(`sources/${src.id}/tables`).get(), S.db.collection(`sources/${src.id}/trains`).get(), S.db.collection(`sources/${src.id}/rrpages`).get()]);
+    for (const d of tq.docs) { const t = d.data(); if ((t.rows || []).some(r => map.has(r.stationId))) { t.rows.forEach(r => { if (map.has(r.stationId)) r.stationId = m(r.stationId); }); await S.db.doc(`sources/${src.id}/tables/${d.id}`).set(t); changed++; } }
+    for (const d of rq.docs) {
+      const w = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : d.data();
+      const fix = arr => (arr || []).forEach(x => { if (x && map.has(x.stationId)) x.stationId = m(x.stationId); });
+      const before = JSON.stringify(w); fix(w.stops); fix(w.throughFrom); fix(w.throughTo); fix([w.continuesFrom, w.continuesAs]);
+      (w.equipment || []).forEach(e => { if (map.has(e.from)) e.from = m(e.from); if (map.has(e.to)) e.to = m(e.to); });
+      if (JSON.stringify(w) !== before) {
+        const { id: _i, _deleted, ...body } = w; await S.db.doc(`sources/${src.id}/trains/${d.id}`).set(body); changed++;
+        if (src.id === S.sourceId) { if (S.work.has(d.id)) S.work.set(d.id, { ...structuredClone(body), id: d.id }); if (S.trains.has(d.id)) S.trains.set(d.id, normTrain({ ...structuredClone(body), id: d.id })); }
+      }
+    }
+    for (const d of pq.docs) { const g = d.data(), before = JSON.stringify(g);
+      (g.lines || []).forEach(l => (l.stations || []).forEach(x => { if (map.has(x.stationId)) x.stationId = m(x.stationId); }));
+      if (JSON.stringify(g) !== before) { await S.db.doc(`sources/${src.id}/rrpages/${d.id}`).set(g); rrGuide.set(`${src.id}|${d.id}`, g); changed++; } }
+  }
+  for (const id of map.keys()) await S.db.doc(`newstations/${id}`).delete();
+  S.newStations = (S.newStations || []).filter(x => !map.has(x.id)); rebuildStations(); render();
+  return changed;
+}
 async function remapStation(oldId, newId) {
   let changed = 0;
   for (const src of S.sources) {
