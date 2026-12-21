@@ -241,14 +241,14 @@ const Core = (() => {
     const h = rows[0].map(x => x.trim().toLowerCase());
     const col = (...names) => { for (const n of names) { const i = h.indexOf(n.toLowerCase()); if (i >= 0) return i; } return -1; };
     // ArcGIS exports use field aliases ("Station Name", "City/Town", "Time Zone") or field names ("Name", "Town", "TZ")
-    const iId = col("StationID"), iOid = col("OBJECTID", "FID"), iName = col("Name", "Station Name", "Station", "StationName"), iTown = col("Town", "City/Town", "City"), iState = col("State"), iTz = col("TZ", "Time Zone"), iX = col("x", "Longitude"), iY = col("y", "Latitude");
+    const iTemp = col("TempID", "Temp ID"), iId = col("StationID"), iOid = col("OBJECTID", "FID"), iName = col("Name", "Station Name", "Station", "StationName"), iTown = col("Town", "City/Town", "City"), iState = col("State"), iTz = col("TZ", "Time Zone"), iX = col("x", "Longitude"), iY = col("y", "Latitude");
     if (iName < 0 || (iId < 0 && iOid < 0)) throw new Error("The file needs a Name column and a StationID or OBJECTID column");
     const sCols = rows[0].map((hh, i) => [servedKey(hh), i]).filter(([k]) => k);
     return rows.slice(1).map(r => {
       let oid = iId >= 0 ? parseInt(String(r[iId]).replace(/\D/g, ""), 10) : parseInt(r[iOid], 10);
       const served = {}; for (const [k, i] of sCols) { const v = (r[i] || "").trim(); if (v) served[k] = v; }
       const lon = iX >= 0 ? parseFloat(r[iX]) : NaN, lat = iY >= 0 ? parseFloat(r[iY]) : NaN;
-      return [oid, (r[iName] || "").trim(), iTown >= 0 ? (r[iTown] || "").trim() : "", iState >= 0 ? (r[iState] || "").trim() : "", iTz >= 0 ? ((r[iTz] || "").trim().toUpperCase() === "HT" ? "AHT" : (r[iTz] || "").trim()) : "", served, Number.isFinite(lon) ? +lon.toFixed(5) : null, Number.isFinite(lat) ? +lat.toFixed(5) : null];
+      return [oid, (r[iName] || "").trim(), iTown >= 0 ? (r[iTown] || "").trim() : "", iState >= 0 ? (r[iState] || "").trim() : "", iTz >= 0 ? ((r[iTz] || "").trim().toUpperCase() === "HT" ? "AHT" : (r[iTz] || "").trim()) : "", served, Number.isFinite(lon) ? +lon.toFixed(5) : null, Number.isFinite(lat) ? +lat.toFixed(5) : null, iTemp >= 0 ? (r[iTemp] || "").trim() : ""];   // [8]: the TempID a station added in the Desk had (NEW-####)
     }).filter(r => Number.isFinite(r[0]) && r[1]);
   }
 
