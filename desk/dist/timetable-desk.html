@@ -4464,7 +4464,8 @@ $("btnBackup").onclick = exportJSON;
 
 // ---------- station list refresh ----------
 $("btnStations").onclick = () => {
-  const ns = S.newStations || [];
+  // stations kept out of the layer on purpose (keepOut: the reason; Apache's paper-only stops, Dylan Dec 20) are listed apart
+  const ns = (S.newStations || []).filter(n => !n.keepOut), nsOut = (S.newStations || []).filter(n => n.keepOut);
   dialog(`<h2>Station list</h2>
   <p>${(S.stations.length - ns.length).toLocaleString()} stations, from a ${esc(S.stationSource)}.</p>
   <fieldset><legend>Fixes to make in ArcGIS (${(S.stationFixes || []).length})</legend>
@@ -4476,7 +4477,8 @@ $("btnStations").onclick = () => {
   <fieldset><legend>Stations added here (${ns.length})</legend>
     ${ns.length ? `<p class="small muted" style="margin:0">Add these to the shapefile, reload the station list, then pick each one's real station to swap it in everywhere it's used.</p>
     <p class="small" id="nsGroupsInfo" style="margin:6px 0 0">Sorting them by priority…</p><div id="nsRows">
-    ${ns.map(n => `<div class="newst-row" data-nsrow="${esc(n.id)}"><span class="grow"><b>${esc(n.id)}</b> ${esc(n.name)} (${esc([n.town, n.state].filter(Boolean).join(", "))}) <button type="button" class="linkish small" data-nsedit="${esc(n.id)}" title="Fix its name, town, state, time zone or notes">Edit</button></span><input data-remap="${esc(n.id)}" placeholder="Replace with… (search the list)" autocomplete="off" style="flex:1 1 220px"></div>`).join("")}</div>
+    ${ns.map(n => `<div class="newst-row" data-nsrow="${esc(n.id)}"><span class="grow"><b>${esc(n.id)}</b> ${esc(n.name)} (${esc([n.town, n.state].filter(Boolean).join(", "))}) <button type="button" class="linkish small" data-nsedit="${esc(n.id)}" title="Fix its name, town, state, time zone or notes">Edit</button> · <button type="button" class="linkish small" data-nsout="${esc(n.id)}" title="Leave it out of the layer on purpose (it stays in the Desk)">Keep out</button></span><input data-remap="${esc(n.id)}" placeholder="Replace with… (search the list)" autocomplete="off" style="flex:1 1 220px"></div>`).join("")}</div>
+    ${nsOut.length ? `<p class="small muted" style="margin:8px 0 0">Kept out of the layer on purpose (${nsOut.length}): ${nsOut.map(n => `${esc(n.name)} (${esc(n.keepOut)}) <button type="button" class="linkish small" data-nsin="${esc(n.id)}">put back</button>`).join(", ")}</p>` : ""}
     <div class="row" style="margin-top:8px"><button type="button" id="dExportNew" class="small-btn">Download list to add (CSV)</button><button type="button" id="dExportNew1" class="small-btn">Download priority only (CSV)</button></div>` : `<p class="small muted" style="margin:0">None yet. When a station isn't in the list, choose “Add as a new station” at the bottom of the search results.</p>`}
   </fieldset>
   <fieldset><legend>Served by, from your entries</legend>
@@ -4510,6 +4512,9 @@ $("btnStations").onclick = () => {
   $("dExportNew1")?.addEventListener("click", () => exportNewStations(1));
   if (ns.length) groupNewStationRows();
   document.querySelectorAll("[data-nsedit]").forEach(b => b.onclick = () => stationRowDialog(null, b.dataset.nsedit));
+  const setOut = async (id, why) => { const n = (S.newStations || []).find(x => x.id === id); if (!n) return; const { id: _i, ...body } = n; if (why) body.keepOut = why; else delete body.keepOut; await S.db.doc(`newstations/${id}`).set(body); Object.assign(n, why ? { keepOut: why } : {}); if (!why) delete n.keepOut; };
+  document.querySelectorAll("[data-nsout]").forEach(b => b.onclick = async () => { try { await setOut(b.dataset.nsout, "kept out"); b.closest(".newst-row").innerHTML = `<span class="small">${esc(b.dataset.nsout)} kept out of the layer.</span>`; } catch (e) { b.textContent = "Couldn't save"; } });
+  document.querySelectorAll("[data-nsin]").forEach(b => b.onclick = async () => { try { await setOut(b.dataset.nsin, ""); b.replaceWith(document.createTextNode("(put back: reopen this window)")); } catch { b.textContent = "Couldn't save"; } });
   document.querySelectorAll("[data-fxedit]").forEach(b => b.onclick = () => stationRowDialog(null, b.dataset.fxedit));
   document.querySelectorAll("[data-fxdone]").forEach(b => b.onclick = () => confirmInline(b, "Remove?", async () => { try { await S.db.doc(`stationfixes/${b.dataset.fxdone}`).delete(); S.stationFixes = (S.stationFixes || []).filter(x => x.id !== b.dataset.fxdone); rebuildStations(); render(); b.closest(".newst-row").remove(); } catch { b.textContent = "Couldn't remove"; } }));
   $("dExportFix")?.addEventListener("click", async () => {
@@ -4729,7 +4734,7 @@ async function groupNewStationRows() {
 async function exportNewStations(only) {
   if (!S.dl) { notice("Downloads aren't available in this view."); return; }
   const { group, used } = await newStationGroups();
-  const rows = (S.newStations || []).filter(n => !only || group.get(n.id) === only)
+  const rows = (S.newStations || []).filter(n => !n.keepOut && (!only || group.get(n.id) === only))
     .map(n => [group.get(n.id) || 5, NS_GROUPS[group.get(n.id) || 5], n.id, n.name, n.town, n.state, nsCountry(n), n.tz, n.notes, n.addedOn, [...(used.get(n.id) || [])].join("; ")])
     .sort((a, b) => a[0] - b[0] || String(a[5]).localeCompare(String(b[5])) || String(a[3]).localeCompare(String(b[3])));
   if (!rows.length) { notice(only ? "No priority stations are waiting to be added." : "No stations have been added here."); return; }
