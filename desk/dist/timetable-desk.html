@@ -226,7 +226,7 @@ table.grid tbody td .stline button { padding-top: 0; padding-bottom: 0; }
 table.grid thead th { position: sticky; top: var(--hdrTop, 0px); z-index: 3; }
 #stopTable .rolebtn { font-size: 11.5px; padding: 1px 5px; color: var(--muted); border: 1px solid transparent; border-radius: 4px; }
 .cell.disp { font-style: italic; text-decoration: underline dotted; }
-#frTable tr.pgbreak td { background: var(--panel, #f4f5f7); font-weight: 600; font-size: 12px; padding: 6px 6px 3px; border-top: 2px solid var(--rule); }
+#frTable tr.pgbreak td { background: var(--bg); color: var(--ink); font-weight: 600; font-size: 12px; padding: 6px 6px 3px; border-top: 2px solid var(--rule); }
 #frTable tr.frlines > td { border-top: 0; padding-top: 0; }
 table.grid input.cell.unconf { color: #9aa0a6; font-style: italic; background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0,0,0,.025) 6px 8px); }
 #stopTable .rolebtn.on { color: var(--accent-ink); background: var(--accent); }
@@ -5230,7 +5230,10 @@ async function renderFreightSheet(el, src0, onDate) {
   const linesRow = r => { const ls = G(r).lines || []; const c = (i, k, w, ph) => `<input data-fl="${esc(r.id)}" data-fli="${i}" data-flk="${k}" value="${esc(ls[i]?.[k] || "")}" placeholder="${ph}" autocomplete="off" style="width:${w}">`;
     return `<tr class="frlines" data-frlines="${esc(r.id)}"><td></td><td colspan="9"><table class="sheet small" style="margin:2px 0 6px"><thead><tr><th>Table</th><th>Page</th><th>Table name</th><th>Line or branch</th><th>From</th><th>To</th><th>Miles</th><th></th></tr></thead><tbody>
       ${ls.map((l, i) => `<tr>${l.freightOnly === false || !rrFreightOn(r, onDate, src.id) && l.tableNo && S.tables.some(t => t.rr === r.abbrev && t.tableNo === l.tableNo) ? `<td>${esc(l.tableNo || "")}</td><td>${esc(l.page || "")}</td><td class="muted">${esc(l.tableTitle || "")}</td>` : `<td>${c(i, "tableNo", "3.5em", "No.")}</td><td>${c(i, "page", "3.5em", "p.")}</td><td>${c(i, "tableTitle", "14em", "as printed")}</td>`}<td>${c(i, "name", "12em", "Main line")}</td><td>${c(i, "from", "10em", "")}</td><td>${c(i, "to", "10em", "")}</td><td>${c(i, "miles", "4em", "")}</td><td><button class="ghost danger" tabindex="-1" data-fldel="${esc(r.id)}" data-fli="${i}" aria-label="Remove this line">✕</button></td></tr>`).join("")}
-      </tbody></table><button class="small-btn" data-fladd="${esc(r.id)}" style="margin-bottom:6px">＋ Line or table</button></td></tr>`; };
+      </tbody></table><button class="small-btn" data-fladd="${esc(r.id)}" style="margin-bottom:6px">＋ Line or table</button>${(() => { const n = copyable(r).length; return n ? ` <button class="small-btn" data-flcopy="${esc(r.id)}" style="margin-bottom:6px" title="Its lines and tables-as-lines from ${esc(oth.name)} (with their station lists and miles), to change where this guide differs">Copy ${n} line${n === 1 ? "" : "s"} from ${esc(oth.name.replace(/^Official Guide,?\s*/i, ""))}</button>` : ""; })()}</td></tr>`; };
+  // the nearest guide's lines for this railroad that aren't here yet (Bessemer and Lake Erie, Nov 1970 → Nov 1968; Dylan Dec 20)
+  const lineKey = l => [l.tableNo, l.workNo, l.name, l.from, l.to].map(x => String(x || "").trim().toLowerCase()).join("|");
+  const copyable = r => { if (!oth) return []; const there = rrGuide.get(`${oth.id}|${r.id}`)?.lines || [], have = new Set((G(r).lines || []).map(lineKey)); return there.filter(l => !have.has(lineKey(l))); };
   // Done on this sheet (Dylan, Dec 20): Y done, P in progress, N not yet; a page whose railroads are all Y is hidden unless "Show finished pages"
   const DONE = [["", "N"], ["p", "P"], ["y", "Y"]];
   const doneOf = r => G(r).sheetDone || "";
@@ -5334,8 +5337,8 @@ async function renderFreightSheet(el, src0, onDate) {
   el.querySelectorAll('[data-frk="miles"]').forEach(inp => inp.addEventListener("change", () => {
     const id = inp.dataset.fr, x = milesExpr(inp.value);
     if (x) { inp.value = x.total; const has = id && (rrGuide.get(`${src.id}|${id}`)?.lines || []).length;
-      if (has) { setMiles(id, x.total, null); msg(`Route miles ${x.total}. It already has lines: Σ to change them.`); }
-      else { setMiles(id, x.total, x.parts); msg(`Route miles ${x.total}: ${x.parts.length} lines added (${x.parts.map(p => p.miles).join(" + ")}); Σ to name them.`); if (id) setTimeout(() => { renderFreightSheet(el, src0, onDate); }, 0); } }
+      if (has) { setMiles(id, x.total, null); msg(`Route miles ${x.total}. It already has lines: ▸ to change them.`); }
+      else { setMiles(id, x.total, x.parts); msg(`Route miles ${x.total}: ${x.parts.length} lines added (${x.parts.map(p => p.miles).join(" + ")}), open under the row to name them.`); if (id) { frOpen.add(id); frShut.delete(id); setTimeout(() => { renderFreightSheet(el, src0, onDate); }, 0); } } }
     else if (!id) frBlank.milesParts = null;
   }));
   el.querySelectorAll("[data-frsum]").forEach(b => b.onclick = () => {
@@ -5397,19 +5400,22 @@ async function renderFreightSheet(el, src0, onDate) {
   const wireWalk = b => b.onclick = () => { LS.set("walkRR", b.dataset.frwalk); LS.set("rrView", "walk"); LS.set("frScroll", window.scrollY); walkStep = null; renderRailroads(); };
   el.querySelectorAll("[data-frwalk]").forEach(wireWalk);
   // lines under a row
-  el.querySelectorAll("[data-frtog]").forEach(b => b.onclick = () => { const id = b.dataset.frtog, r = S.railroads.find(x => x.id === id); if (frLinesOpen(r)) { frOpen.delete(id); frShut.add(id); } else { frOpen.add(id); frShut.delete(id); if (!(G(r).lines || []).length) addLine(r); } renderFreightSheet(el, src0, onDate); focusLine(id, (G(r).lines || []).length - 1); });
+  el.querySelectorAll("[data-frtog]").forEach(b => b.onclick = () => { const id = b.dataset.frtog, r = S.railroads.find(x => x.id === id); if (frLinesOpen(r)) { frOpen.delete(id); frShut.add(id); } else { frOpen.add(id); frShut.delete(id); if (!(G(r).lines || []).length && !copyable(r).length) addLine(r); } renderFreightSheet(el, src0, onDate); focusLine(id, (G(r).lines || []).length - 1); });
   const focusLine = (id, i, k = "tableNo") => setTimeout(() => { const f = el.querySelector(`[data-fl="${CSS.escape(id)}"][data-fli="${i}"][data-flk="${k}"]`) || el.querySelector(`[data-fl="${CSS.escape(id)}"][data-fli="${i}"][data-flk="name"]`); if (f) { f.focus(); f.select?.(); } }, 0);
   const setLines = (r, ls) => { const key = `${src.id}|${r.id}`; remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null); const g = { ...(rrGuide.get(key) || {}), lines: ls }; if (ls.some(l => milesVal(l.miles))) { g.milesFromLines = true; g.miles = linesMiles(g); } rrGuide.set(key, g); saveOne(r); };
   const addLine = r => { const ls = [...(G(r).lines || [])], last = ls[ls.length - 1]; ls.push({ tableNo: "", page: last?.page || String(pgOf(r)?.[0] ?? ""), tableTitle: "", name: "", from: "", to: "", miles: "", ...(rrFreightOn(r, onDate, src.id) ? { freightOnly: true } : {}) }); setLines(r, ls); };
   el.querySelectorAll("[data-fladd]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.fladd); addLine(r); frOpen.add(r.id); renderFreightSheet(el, src0, onDate); focusLine(r.id, G(r).lines.length - 1); });
+  el.querySelectorAll("[data-flcopy]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.flcopy); const add = copyable(r).map(l => { const c = structuredClone(l); if (c.page) c.page = String(pgOf(r)?.[0] ?? ""); c.copiedFrom = oth.id; return c; });
+    const ls = [...(G(r).lines || []).filter(l => [l.tableNo, l.tableTitle, l.name, l.from, l.to, l.miles].some(v => String(v || "").trim())), ...add]; setLines(r, ls); frOpen.add(r.id); frShut.delete(r.id); renderFreightSheet(el, src0, onDate); msg(`${add.length} line${add.length === 1 ? "" : "s"} copied from ${oth.name}: change what differs in this guide. Pages are set to its first page here.`); });
   el.querySelectorAll("[data-fldel]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.fldel); const ls = [...(G(r).lines || [])]; ls.splice(+b.dataset.fli, 1); setLines(r, ls); if (!ls.length) { const g = { ...G(r) }; delete g.milesFromLines; rrGuide.set(`${src.id}|${r.id}`, g); } renderFreightSheet(el, src0, onDate); });
   el.querySelectorAll("[data-fl]").forEach(inp => {
     const r = S.railroads.find(x => x.id === inp.dataset.fl), i = +inp.dataset.fli, k = inp.dataset.flk;
     inp.addEventListener("input", () => { const ls = (G(r).lines || []).map(l => ({ ...l })); if (!ls[i]) return; ls[i][k] = inp.value; setLines(r, ls); if (k === "miles") { const mi = el.querySelector(`[data-fr="${CSS.escape(r.id)}"][data-frk="miles"]`); const t = el.querySelector(`tr[data-frrow="${CSS.escape(r.id)}"] td:nth-child(7) span`); if (t) t.firstChild.textContent = G(r).miles + " "; else if (mi) mi.value = G(r).miles; } });
+    if (k === "miles") inp.addEventListener("change", () => { const x = milesExpr(inp.value); if (!x) return; inp.value = x.total; const ls = (G(r).lines || []).map(l => ({ ...l })); if (!ls[i]) return; ls[i].miles = x.total; setLines(r, ls); const t = el.querySelector(`tr[data-frrow="${CSS.escape(r.id)}"] td:nth-child(7) span`); if (t) t.firstChild.textContent = G(r).miles + " "; });   // "12.4+3.1" or "168.6-148.9" works out on leaving the box
     inp.addEventListener("keydown", e => {
-      if (e.key === "Enter") { e.preventDefault(); const n = el.querySelector(`[data-fl="${CSS.escape(r.id)}"][data-fli="${i + 1}"][data-flk="${k}"]`); if (n) { n.focus(); n.select?.(); } else { addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); } }
+      if (e.key === "Enter") { e.preventDefault(); if (k === "miles") inp.dispatchEvent(new Event("change")); const n = el.querySelector(`[data-fl="${CSS.escape(r.id)}"][data-fli="${i + 1}"][data-flk="${k}"]`); if (n) { n.focus(); n.select?.(); } else { addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); } }
       // Tab out of the last box of the last line: a new line
-      if (e.key === "Tab" && !e.shiftKey && k === "miles" && i === (G(r).lines || []).length - 1) { e.preventDefault(); addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); }
+      if (e.key === "Tab" && !e.shiftKey && k === "miles" && i === (G(r).lines || []).length - 1) { e.preventDefault(); inp.dispatchEvent(new Event("change")); addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); }
     });
   });
   el.querySelectorAll("[data-fropen]").forEach(b => b.onclick = () => { rrSel = b.dataset.fropen; LS.set("rrSel", rrSel); LS.set("rrView", "list"); LS.set("rrTab", "g:" + src.id); renderRailroads(); });
