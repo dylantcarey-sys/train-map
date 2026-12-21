@@ -3573,8 +3573,8 @@ document.addEventListener("change", e => { const c = e.target.closest?.("[data-p
 function addSeveralDialog() {
   const t = curTable(); if (!t) return;
   dialog(`<h2>Add trains</h2>
-    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (173 runs on into it)"></textarea></label>
-    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Match each placeholder to the real train once you've entered that railroad.</p>
+    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)"></textarea></label>
+    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Match each placeholder to the real train once you've entered that railroad.</p>
     <details style="margin-top:6px"><summary class="small">Pick numbers from another table</summary>
       <select id="dNosFrom" style="margin-top:6px"><option value="">Choose a table…</option>${S.tables.filter(x => x.id !== t.id && trainsInTableOf(x.id).length).map(x => `<option value="${esc(x.id)}">${esc(tableName(x))} · ${trainsInTableOf(x.id).length} trains</option>`).join("")}</select>
       <div id="dNosPick" class="pick-list" style="margin-top:6px"></div>
@@ -3587,7 +3587,7 @@ function addSeveralDialog() {
     const rrOf = c => S.railroads.find(r => r.abbrev.toLowerCase() === String(c).toLowerCase())?.abbrev;
     const toks = raw.split(/[\n,;]+/).flatMap(p0 => { let part0 = p0.trim(), tail = null;
       const q = part0.match(/^([A-Za-z][A-Za-z&.\-]*)\s*\?$/); if (q && rrOf(q[1])) return [{ rr: rrOf(q[1]), no: "?", ph: true }];
-      const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*\??$/); if (cm && rrOf(cm[3])) { part0 = cm[1]; tail = { rr: rrOf(cm[3]), no: "?", ph: true, cont: cm[2] }; }
+      const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*\??(?:\s+(conn|c))?$/i); if (cm && rrOf(cm[3])) { part0 = cm[1]; tail = { rr: rrOf(cm[3]), no: "?", ph: true, cont: cm[2], conn: !!cm[4] }; }
       return [...parseTok(part0), ...(tail ? [tail] : [])]; });
     function parseTok(part0) { const [part, ...nm] = part0.trim().split(/\s*:\s+|\s+[-–—]\s+/); const name = nm.join(" - ").trim(); const withName = x => name ? { ...x, name } : x;
       const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; return part.trim().split(/\s+/).filter(Boolean).map(no => withName({ rr: t.rr, no })); }
@@ -3698,7 +3698,7 @@ function addSeveralStep2(items) {
   const numOpts = [...add.map((x, i) => ({ v: "a" + i, label: `${x.rr} ${x.no}`, ph: x.ph })).filter(o => !o.ph), ...dupHere.map((x, i) => ({ v: "h" + i, label: `${x.rr} ${x.no} (on this table)` }))];
   const anyExisting = exist.length > 0 || dupHere.length > 0;
   const short = x => Object.keys(x.tables || {}).map(k => tableById(k)).filter(Boolean).map(tb => `${tb.rr} ${tb.tableNo || "?"}`).join(", ") || "no table";
-  const status = x => x.kind === "ph" ? `<span class="muted">no number printed: a placeholder column${x.prev ? `, ${x.cont === "<" ? "running into" : "running on from"} ${esc(x.prev.rr + " " + x.prev.no)} (through cars)` : ""}; match it to the real train later</span>` : x.kind === "again" ? `<span class="muted">again: a second column</span>` : x.kind === "new" ? `<span class="muted">new</span>` : x.kind === "here" ? `<span class="muted">already on this table</span>` : `<span style="color:var(--accent);font-weight:600">entered: ${esc(x.ex.length === 1 ? "Table " + short(x.ex[0]) : x.ex.length + " records")}</span>`;
+  const status = x => x.kind === "ph" ? `<span class="muted">no number printed: a placeholder column${x.prev ? `, ${x.conn ? (x.cont === "<" ? "connecting into" : "connecting from") : (x.cont === "<" ? "running into" : "running on from")} ${esc(x.prev.rr + " " + x.prev.no)} (${x.conn ? "a connection: passengers change" : "through cars"})` : ""}; match it to the real train later</span>` : x.kind === "again" ? `<span class="muted">again: a second column</span>` : x.kind === "new" ? `<span class="muted">new</span>` : x.kind === "here" ? `<span class="muted">already on this table</span>` : `<span style="color:var(--accent);font-weight:600">entered: ${esc(x.ex.length === 1 ? "Table " + short(x.ex[0]) : x.ex.length + " records")}</span>`;
   dialog(`<h2>Add trains</h2>
     <div class="pick-list" style="margin-bottom:8px;max-height:170px">${items.map((x, i) => `<label class="pick-row" style="grid-template-columns:26px auto 1fr;padding:3px 8px"><input type="checkbox" data-sevnum="${i}" checked><b style="white-space:nowrap">${esc(x.rr + " " + x.no)}${x.name ? ` <span style="font-weight:400">${esc(x.name)}</span>` : ""}</b><span class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${status(x)}</span></label>`).join("")}</div>
     ${again.length ? `<label class="row small" style="gap:6px;margin:4px 0;align-items:center">${esc([...new Set(again.map(x => x.no))].join(", "))} ${new Set(again.map(x => x.no)).size > 1 ? "are" : "is"} typed twice: <select id="dSevTwin" style="width:auto"><option value="one">one train in two columns (the second repeats the first's times, under its own name)</option><option value="two">two different trains</option></select></label>` : ""}
@@ -3744,11 +3744,12 @@ function addSeveralStep2(items) {
       if (!isOn(x)) continue;
       if (x.kind === "ph") {
         const prevId = x.prev && isOn(x.prev) ? (x.prev.resolved || (x.prev.kind === "here" ? hereOf(x.prev)?.id : null)) : null, pv = prevId ? trainDoc(prevId) : null;
-        const id = makePlaceholder(x.rr, pv ? `${x.cont === "<" ? "Runs into" : "Runs on from"} ${trRR(pv)} ${pv.trainNo || ""} on ${tableName(t)}` : `No number printed on ${tableName(t)}`, T);
+        const id = makePlaceholder(x.rr, pv ? `${x.conn ? (x.cont === "<" ? "Connects into" : "Connection from") : (x.cont === "<" ? "Runs into" : "Runs on from")} ${trRR(pv)} ${pv.trainNo || ""} on ${tableName(t)}` : `No number printed on ${tableName(t)}`, T);
         edit(id).tables[T].order = ord++; newIds.push(id); x.resolved = id;
         if (pv) { const [a, b] = x.cont === "<" ? [id, prevId] : [prevId, id], wa = edit(a), wb = edit(b);
-          (wa.throughTo ||= []).push(a === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "" } : { rr: x.rr, phId: id, trainNo: "" });
-          (wb.throughFrom ||= []).push(b === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "" } : { rr: x.rr, phId: id, trainNo: "" }); }
+          const kind = x.conn ? { kind: "conn" } : {};
+          (wa.throughTo ||= []).push(a === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "", ...kind } : { rr: x.rr, phId: id, trainNo: "", ...kind });
+          (wb.throughFrom ||= []).push(b === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "", ...kind } : { rr: x.rr, phId: id, trainNo: "", ...kind }); }
         continue;
       }
       const ei = exist.indexOf(x), exId = ei >= 0 ? exIds[ei] : null, legs = stubFor.get("a" + i) || [];
