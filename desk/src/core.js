@@ -248,7 +248,7 @@ const Core = (() => {
       let oid = iId >= 0 ? parseInt(String(r[iId]).replace(/\D/g, ""), 10) : parseInt(r[iOid], 10);
       const served = {}; for (const [k, i] of sCols) { const v = (r[i] || "").trim(); if (v) served[k] = v; }
       const lon = iX >= 0 ? parseFloat(r[iX]) : NaN, lat = iY >= 0 ? parseFloat(r[iY]) : NaN;
-      return [oid, (r[iName] || "").trim(), iTown >= 0 ? (r[iTown] || "").trim() : "", iState >= 0 ? (r[iState] || "").trim() : "", iTz >= 0 ? (r[iTz] || "").trim() : "", served, Number.isFinite(lon) ? +lon.toFixed(5) : null, Number.isFinite(lat) ? +lat.toFixed(5) : null];
+      return [oid, (r[iName] || "").trim(), iTown >= 0 ? (r[iTown] || "").trim() : "", iState >= 0 ? (r[iState] || "").trim() : "", iTz >= 0 ? ((r[iTz] || "").trim().toUpperCase() === "HT" ? "AHT" : (r[iTz] || "").trim()) : "", served, Number.isFinite(lon) ? +lon.toFixed(5) : null, Number.isFinite(lat) ? +lat.toFixed(5) : null];
     }).filter(r => Number.isFinite(r[0]) && r[1]);
   }
 
@@ -391,7 +391,7 @@ const Core = (() => {
   // For each stop: which day of the run (1 = the day the train starts) its arrival and departure fall on,
   // and minutes since the train left its first stop. Uses Eastern time internally so zone changes don't
   // look like midnight; a time earlier than the one before it means the train ran past midnight.
-  const TZ_OFF = { AT: -60, ET: 0, CT: 60, MT: 120, PT: 180, AHT: 300 };   // AHT: Alaska-Hawaii standard (UTC-10)
+  const TZ_OFF = { AT: -60, ET: 0, CT: 60, MT: 120, PT: 180, AHT: 300, HT: 300 };   // AHT: Alaska-Hawaii standard (UTC-10)
   // tzOf(i, "arr" | "dep"): the zone of that one time (a stop's arrival and departure can be in different zones)
   function dayClock(times, tzOf) {
     let prev = null, add = 0, start = null; const out = [];
