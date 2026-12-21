@@ -226,7 +226,7 @@ table.grid tbody td .stline button { padding-top: 0; padding-bottom: 0; }
 table.grid thead th { position: sticky; top: var(--hdrTop, 0px); z-index: 3; }
 #stopTable .rolebtn { font-size: 11.5px; padding: 1px 5px; color: var(--muted); border: 1px solid transparent; border-radius: 4px; }
 .cell.disp { font-style: italic; text-decoration: underline dotted; }
-#frTable tr.pgbreak td { background: var(--panel, #f4f5f7); font-weight: 600; font-size: 12px; padding: 6px 6px 3px; border-top: 2px solid var(--rule); }
+#frTable tr.pgbreak td { background: var(--bg); color: var(--ink); font-weight: 600; font-size: 12px; padding: 6px 6px 3px; border-top: 2px solid var(--rule); }
 #frTable tr.frlines > td { border-top: 0; padding-top: 0; }
 table.grid input.cell.unconf { color: #9aa0a6; font-style: italic; background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0,0,0,.025) 6px 8px); }
 #stopTable .rolebtn.on { color: var(--accent-ink); background: var(--accent); }
@@ -1143,7 +1143,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
     if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
     if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
     const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
-window.__deskHook = () => ({ compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+window.__deskHook = () => ({ carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -4050,8 +4050,8 @@ document.addEventListener("change", e => { const c = e.target.closest?.("[data-p
 function addSeveralDialog() {
   const t = curTable(); if (!t) return;
   dialog(`<h2>Add trains</h2>
-    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle"></textarea></label>
-    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later.</p>
+    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (173 runs on into it)"></textarea></label>
+    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Match each placeholder to the real train once you've entered that railroad.</p>
     <details style="margin-top:6px"><summary class="small">Pick numbers from another table</summary>
       <select id="dNosFrom" style="margin-top:6px"><option value="">Choose a table…</option>${S.tables.filter(x => x.id !== t.id && trainsInTableOf(x.id).length).map(x => `<option value="${esc(x.id)}">${esc(tableName(x))} · ${trainsInTableOf(x.id).length} trains</option>`).join("")}</select>
       <div id="dNosPick" class="pick-list" style="margin-top:6px"></div>
@@ -4059,8 +4059,15 @@ function addSeveralDialog() {
     <p class="small muted" style="margin:8px 0 0">Next you choose whether to bring in the trains with their stations and times, only the train numbers, or only the stations.${(S.tables.some(x => x.id !== t.id && (x.rows || []).length)) ? ` To copy another table's whole station list (with its section lines and miles), use <button type="button" class="linkish" id="dCopyRowsLink">Copy a table's stations</button>.` : ""}</p>`, "Next", () => {
     const raw = $("dNos").value.trim(); if (!raw) { setTimeout(() => $("btnNewTrain").click(), 0); return; }
     // "17 - The Missouri River Eagle": a name after a spaced dash (or colon) goes with the number(s) before it
-    const toks = raw.split(/[\n,;]+/).flatMap(part0 => { const [part, ...nm] = part0.trim().split(/\s*:\s+|\s+[-–—]\s+/); const name = nm.join(" - ").trim(); const withName = x => name ? { ...x, name } : x;
-      const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; return part.trim().split(/\s+/).filter(Boolean).map(no => withName({ rr: t.rr, no })); });
+    // another railroad's train printed with no number (NH Table 2's Penn Central legs, Dylan Dec 21): "PC ?" is a placeholder column;
+    // "173 > PC" is No. 173 running on into one (through cars), "175 < PC" No. 175 coming off one
+    const rrOf = c => S.railroads.find(r => r.abbrev.toLowerCase() === String(c).toLowerCase())?.abbrev;
+    const toks = raw.split(/[\n,;]+/).flatMap(p0 => { let part0 = p0.trim(), tail = null;
+      const q = part0.match(/^([A-Za-z][A-Za-z&.\-]*)\s*\?$/); if (q && rrOf(q[1])) return [{ rr: rrOf(q[1]), no: "?", ph: true }];
+      const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*\??$/); if (cm && rrOf(cm[3])) { part0 = cm[1]; tail = { rr: rrOf(cm[3]), no: "?", ph: true, cont: cm[2] }; }
+      return [...parseTok(part0), ...(tail ? [tail] : [])]; });
+    function parseTok(part0) { const [part, ...nm] = part0.trim().split(/\s*:\s+|\s+[-–—]\s+/); const name = nm.join(" - ").trim(); const withName = x => name ? { ...x, name } : x;
+      const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; return part.trim().split(/\s+/).filter(Boolean).map(no => withName({ rr: t.rr, no })); }
     const here = trainsInTable(), all = [...new Set([...S.trains.keys(), ...S.work.keys()])].map(trainDoc).filter(x => x && !x._deleted);
     const seen = new Set(); const items = [];
     // one number can belong to two different trains run on the same schedule (Santa Fe 17: El Capitan and The Super Chief):
@@ -4068,6 +4075,7 @@ function addSeveralDialog() {
     const nm = x => String(x || "").toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
     const nameOk = (k, x) => !k.name || !(x.trainName || "").trim() || hasName(x, k.name);
     for (const k of toks) {
+      if (k.ph) { const prev = k.cont ? [...items].reverse().find(x => !x.ph) : null; items.push({ ...k, kind: "ph", prev }); continue; }
       const key = k.rr + " " + k.no + (k.name ? " " + nm(k.name) : "");
       if (k.name && seen.has(key)) continue;
       // typed again ("17 - El Capitan, 17 - The Super Chief", or "17, 17"): a second column for it on this table
@@ -4164,10 +4172,10 @@ function addSeveralStep2(items) {
   if (!add.length && !dupHere.length) { dialog(`<h2>Add trains</h2><p>Nothing to add.</p>`, "OK", () => {}); return; }
   // unnumbered legs of this railroad, entered from another road's condensed table (City of Miami, South Wind): one can become a train being added
   const stubs = allTrainDocs().filter(x => !x.tables?.[T] && stubOf(x, S.tables) && stubRR(x, S.tables) === (t.rr || "")).sort((a, b) => (a.trainName || "").localeCompare(b.trainName || "") || (a.description || "").localeCompare(b.description || ""));
-  const numOpts = [...add.map((x, i) => ({ v: "a" + i, label: `${x.rr} ${x.no}` })), ...dupHere.map((x, i) => ({ v: "h" + i, label: `${x.rr} ${x.no} (on this table)` }))];
+  const numOpts = [...add.map((x, i) => ({ v: "a" + i, label: `${x.rr} ${x.no}`, ph: x.ph })).filter(o => !o.ph), ...dupHere.map((x, i) => ({ v: "h" + i, label: `${x.rr} ${x.no} (on this table)` }))];
   const anyExisting = exist.length > 0 || dupHere.length > 0;
   const short = x => Object.keys(x.tables || {}).map(k => tableById(k)).filter(Boolean).map(tb => `${tb.rr} ${tb.tableNo || "?"}`).join(", ") || "no table";
-  const status = x => x.kind === "again" ? `<span class="muted">again: a second column</span>` : x.kind === "new" ? `<span class="muted">new</span>` : x.kind === "here" ? `<span class="muted">already on this table</span>` : `<span style="color:var(--accent);font-weight:600">entered: ${esc(x.ex.length === 1 ? "Table " + short(x.ex[0]) : x.ex.length + " records")}</span>`;
+  const status = x => x.kind === "ph" ? `<span class="muted">no number printed: a placeholder column${x.prev ? `, ${x.cont === "<" ? "running into" : "running on from"} ${esc(x.prev.rr + " " + x.prev.no)} (through cars)` : ""}; match it to the real train later</span>` : x.kind === "again" ? `<span class="muted">again: a second column</span>` : x.kind === "new" ? `<span class="muted">new</span>` : x.kind === "here" ? `<span class="muted">already on this table</span>` : `<span style="color:var(--accent);font-weight:600">entered: ${esc(x.ex.length === 1 ? "Table " + short(x.ex[0]) : x.ex.length + " records")}</span>`;
   dialog(`<h2>Add trains</h2>
     <div class="pick-list" style="margin-bottom:8px;max-height:170px">${items.map((x, i) => `<label class="pick-row" style="grid-template-columns:26px auto 1fr;padding:3px 8px"><input type="checkbox" data-sevnum="${i}" checked><b style="white-space:nowrap">${esc(x.rr + " " + x.no)}${x.name ? ` <span style="font-weight:400">${esc(x.name)}</span>` : ""}</b><span class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${status(x)}</span></label>`).join("")}</div>
     ${again.length ? `<label class="row small" style="gap:6px;margin:4px 0;align-items:center">${esc([...new Set(again.map(x => x.no))].join(", "))} ${new Set(again.map(x => x.no)).size > 1 ? "are" : "is"} typed twice: <select id="dSevTwin" style="width:auto"><option value="one">one train in two columns (the second repeats the first's times, under its own name)</option><option value="two">two different trains</option></select></label>` : ""}
@@ -4211,6 +4219,15 @@ function addSeveralStep2(items) {
     const order = withStops ? mergedStations([...exOn, ...stubIds(), ...hereIds()]).map(e => e.sid) : [];
     for (const [i, x] of add.entries()) {
       if (!isOn(x)) continue;
+      if (x.kind === "ph") {
+        const prevId = x.prev && isOn(x.prev) ? (x.prev.resolved || (x.prev.kind === "here" ? hereOf(x.prev)?.id : null)) : null, pv = prevId ? trainDoc(prevId) : null;
+        const id = makePlaceholder(x.rr, pv ? `${x.cont === "<" ? "Runs into" : "Runs on from"} ${trRR(pv)} ${pv.trainNo || ""} on ${tableName(t)}` : `No number printed on ${tableName(t)}`, T);
+        edit(id).tables[T].order = ord++; newIds.push(id); x.resolved = id;
+        if (pv) { const [a, b] = x.cont === "<" ? [id, prevId] : [prevId, id], wa = edit(a), wb = edit(b);
+          (wa.throughTo ||= []).push(a === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "" } : { rr: x.rr, phId: id, trainNo: "" });
+          (wb.throughFrom ||= []).push(b === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "" } : { rr: x.rr, phId: id, trainNo: "" }); }
+        continue;
+      }
       const ei = exist.indexOf(x), exId = ei >= 0 ? exIds[ei] : null, legs = stubFor.get("a" + i) || [];
       if (x.kind === "again") {
         const f0 = x.first.kind === "here" ? hereOf(x.first)?.id : x.first.resolved; if (!f0) continue;
@@ -4438,7 +4455,7 @@ async function buildRows(only) {
       const st = S.stById.get(s.stationId); const t0 = tables.get(s.from[0]) || {};
       const rowMiles = (t0.rows || []).find(r => r.rid && r.rid === s.rid)?.miles || "";
       const c = conflicts.filter(x => x.stationId === s.stationId).map(x => { const kn = (tr.knownIssues || {})[`times|${x.stationId}|${x.keep.from}|${x.other.from}`] || (tr.knownIssues || {})[`times|${x.stationId}|${x.other.from}|${x.keep.from}`]; return `${kn ? "Known in source: " : ""}${tlab(tables.get(x.other.from))} shows ${[x.other.arr, x.other.dep].filter(Boolean).join("/")}${kn?.note ? ` (${kn.note})` : ""}`; }).join("; ");
-      rowTr.push(tr); rows.push([src.name, src.date, rrName(rr), rr, s.from.map(k => tno(tables.get(k))).join("; "), tl.map(t => t.title).filter(Boolean).join("; "), tl.map(t => t.tableDate || t.tableDateText).filter(Boolean).join("; "), tl.map(t => t.page).filter(Boolean).join("; "), t0.basis || tl[0]?.basis || "", `${rr} ${tr.trainNo || "(no number " + tr.id.slice(0, 4) + ")"}${runSuffix(tr, rr, allTr)}${sec ? " (" + sec + ")" : ""}`, tr.trainNo, tr.trainName, tr.alsoCalled, printed, tr.frequency, seq, s.stationId, st?.name || "", st?.town || "", st?.state || "", eff[i].arr, eff[i].dep, clock[i].arrDay, clock[i].depDay, clock[i].arrElapsed, clock[i].depElapsed, stopTz(s, tables), s.days || tr.frequency, s.mark, s.mark ? markMeaning(tables.get(s.from[0]) || t0, s.mark) : "", s.miles || rowMiles, s.notes, c, consistText(tr), tr.notes, link(links(tr, "from").filter(c => linkKind(c) === "cars")), link(links(tr, "to").filter(c => linkKind(c) === "cars")), tr.throughName, STATUS[lowest][1], s.origin ? "start" : s.terminus ? "end" : "", sec, s.section ? sec : (sec ? "shared" : ""), S.rrByAbbrev.get(rr)?.color || "", s.days || "", tr.lines || "", link(links(tr, "from").filter(c => linkKind(c) === "conn")), link(links(tr, "to").filter(c => linkKind(c) === "conn")), (tr.tags || []).join("; "), viaHere, namesText(tr), eff[i].arr ? timeTz(s, "arr", tables) : "", eff[i].dep ? timeTz(s, "dep", tables) : "", "", "", (s.timeIgnored || (tr.stops || []).some(x => x.timeIgnored && x.stationId === s.stationId && (s.from || []).includes(x.tableId))) ? "yes" : ""]);
+      rowTr.push(tr); rows.push([src.name, src.date, rrName(rr), rr, s.from.map(k => tno(tables.get(k))).join("; "), tl.map(t => t.title).filter(Boolean).join("; "), tl.map(t => t.tableDate || t.tableDateText).filter(Boolean).join("; "), tl.map(t => t.page).filter(Boolean).join("; "), t0.basis || tl[0]?.basis || "", `${rr} ${tr.trainNo || "(no number " + tr.id.slice(0, 4) + ")"}${runSuffix(tr, rr, allTr)}${sec ? " (" + sec + ")" : ""}`, tr.trainNo, tr.trainName, tr.alsoCalled, printed, tr.frequency, seq, s.stationId, st?.name || "", st?.town || "", st?.state || "", eff[i].arr, eff[i].dep, clock[i].arrDay, clock[i].depDay, clock[i].arrElapsed, clock[i].depElapsed, stopTz(s, tables), s.days || tr.frequency, s.mark, s.mark ? markMeaning(tables.get(s.from[0]) || t0, s.mark) : "", s.miles || rowMiles, s.notes, c, consistText(tr), tr.notes, link(links(tr, "from").filter(c => linkKind(c) === "cars")), link(links(tr, "to").filter(c => linkKind(c) === "cars")), tr.throughName, STATUS[lowest][1], s.origin ? "start" : s.terminus ? "end" : "", sec, s.section ? sec : (sec ? "shared" : ""), S.rrByAbbrev.get(rr)?.color || "", s.days || "", tr.lines || "", link(links(tr, "from").filter(c => linkKind(c) === "conn")), link(links(tr, "to").filter(c => linkKind(c) === "conn")), (tr.tags || []).join("; "), viaHere, namesText(tr), eff[i].arr ? timeTz(s, "arr", tables) : "", eff[i].dep ? timeTz(s, "dep", tables) : "", "", "", (s.timeIgnored || (!s.arr && !s.dep && !s.pass) || (tr.stops || []).some(x => x.timeIgnored && x.stationId === s.stationId && (s.from || []).includes(x.tableId))) ? "yes" : ""]);
     });
     }
   }
@@ -4464,7 +4481,8 @@ $("btnBackup").onclick = exportJSON;
 
 // ---------- station list refresh ----------
 $("btnStations").onclick = () => {
-  const ns = S.newStations || [];
+  // stations kept out of the layer on purpose (keepOut: the reason; Apache's paper-only stops, Dylan Dec 20) are listed apart
+  const ns = (S.newStations || []).filter(n => !n.keepOut), nsOut = (S.newStations || []).filter(n => n.keepOut);
   dialog(`<h2>Station list</h2>
   <p>${(S.stations.length - ns.length).toLocaleString()} stations, from a ${esc(S.stationSource)}.</p>
   <fieldset><legend>Fixes to make in ArcGIS (${(S.stationFixes || []).length})</legend>
@@ -4476,7 +4494,8 @@ $("btnStations").onclick = () => {
   <fieldset><legend>Stations added here (${ns.length})</legend>
     ${ns.length ? `<p class="small muted" style="margin:0">Add these to the shapefile, reload the station list, then pick each one's real station to swap it in everywhere it's used.</p>
     <p class="small" id="nsGroupsInfo" style="margin:6px 0 0">Sorting them by priority…</p><div id="nsRows">
-    ${ns.map(n => `<div class="newst-row" data-nsrow="${esc(n.id)}"><span class="grow"><b>${esc(n.id)}</b> ${esc(n.name)} (${esc([n.town, n.state].filter(Boolean).join(", "))}) <button type="button" class="linkish small" data-nsedit="${esc(n.id)}" title="Fix its name, town, state, time zone or notes">Edit</button></span><input data-remap="${esc(n.id)}" placeholder="Replace with… (search the list)" autocomplete="off" style="flex:1 1 220px"></div>`).join("")}</div>
+    ${ns.map(n => `<div class="newst-row" data-nsrow="${esc(n.id)}"><span class="grow"><b>${esc(n.id)}</b> ${esc(n.name)} (${esc([n.town, n.state].filter(Boolean).join(", "))}) <button type="button" class="linkish small" data-nsedit="${esc(n.id)}" title="Fix its name, town, state, time zone or notes">Edit</button> · <button type="button" class="linkish small" data-nsout="${esc(n.id)}" title="Leave it out of the layer on purpose (it stays in the Desk)">Keep out</button></span><input data-remap="${esc(n.id)}" placeholder="Replace with… (search the list)" autocomplete="off" style="flex:1 1 220px"></div>`).join("")}</div>
+    ${nsOut.length ? `<p class="small muted" style="margin:8px 0 0">Kept out of the layer on purpose (${nsOut.length}): ${nsOut.map(n => `${esc(n.name)} (${esc(n.keepOut)}) <button type="button" class="linkish small" data-nsin="${esc(n.id)}">put back</button>`).join(", ")}</p>` : ""}
     <div class="row" style="margin-top:8px"><button type="button" id="dExportNew" class="small-btn">Download list to add (CSV)</button><button type="button" id="dExportNew1" class="small-btn">Download priority only (CSV)</button></div>` : `<p class="small muted" style="margin:0">None yet. When a station isn't in the list, choose “Add as a new station” at the bottom of the search results.</p>`}
   </fieldset>
   <fieldset><legend>Served by, from your entries</legend>
@@ -4487,7 +4506,7 @@ $("btnStations").onclick = () => {
     <p class="small muted" style="margin:0 0 6px">After changing stations in ArcGIS, export the layer (item page → Export Data → CSV) and load it here. Field names or aliases both work. Served-by fields and coordinates are read too. Your entries keep their station IDs.</p>
     <label class="f"><span>Station CSV</span><input type="file" id="dFile" accept=".csv,text/csv"></label>
     <p class="small" id="dFileInfo"></p>
-    ${ns.length ? `<label class="row small" style="gap:6px"><input type="checkbox" id="dSwapTemp" checked> Swap in the stations added here whose TempID is in the file (all at once)</label>` : ""}
+    <label class="row small" style="gap:6px"><input type="checkbox" id="dSwapTemp" checked> Swap in the stations added here whose TempID is in the file (all at once)</label>
   </fieldset>`, "Replace station list", async () => {
   const f = $("dFile").files[0]; if (!f) return "Choose a CSV file to replace the list, or press Cancel.";
   let rows; try { rows = Core.stationsFromCSV(await f.text()); } catch (e) { return e.message; }
@@ -4500,8 +4519,8 @@ $("btnStations").onclick = () => {
   await loadStations();
   // stations added here and now in the layer: matched by the TempID column and swapped in everywhere at once (Dylan, Dec 20)
   if ($("dSwapTemp")?.checked) {
-    const map = new Map(); const have = new Set((S.newStations || []).map(n => n.id));
-    for (const r of rows) if (r[8] && have.has(r[8]) && !map.has(r[8])) map.set(r[8], Core.stationId(r[0]));
+    const map = new Map();
+    for (const r of rows) if (/^NEW-\d+$/.test(r[8] || "") && !map.has(r[8])) map.set(r[8], Core.stationId(r[0]));
     if (map.size) { notice(`Swapping in ${map.size} stations by TempID…`); try { const n = await remapMany(map); notice(`Swapped in ${map.size} stations by TempID (${n} records changed). ${(S.newStations || []).length} still added here.`); } catch (e) { notice("The TempID swap stopped partway: " + (e?.message || e?.code) + ". Load the file again to finish it."); } }
     else notice("No TempIDs in the file matched the stations added here.");
   }
@@ -4510,6 +4529,9 @@ $("btnStations").onclick = () => {
   $("dExportNew1")?.addEventListener("click", () => exportNewStations(1));
   if (ns.length) groupNewStationRows();
   document.querySelectorAll("[data-nsedit]").forEach(b => b.onclick = () => stationRowDialog(null, b.dataset.nsedit));
+  const setOut = async (id, why) => { const n = (S.newStations || []).find(x => x.id === id); if (!n) return; const { id: _i, ...body } = n; if (why) body.keepOut = why; else delete body.keepOut; await S.db.doc(`newstations/${id}`).set(body); Object.assign(n, why ? { keepOut: why } : {}); if (!why) delete n.keepOut; };
+  document.querySelectorAll("[data-nsout]").forEach(b => b.onclick = async () => { try { await setOut(b.dataset.nsout, "kept out"); b.closest(".newst-row").innerHTML = `<span class="small">${esc(b.dataset.nsout)} kept out of the layer.</span>`; } catch (e) { b.textContent = "Couldn't save"; } });
+  document.querySelectorAll("[data-nsin]").forEach(b => b.onclick = async () => { try { await setOut(b.dataset.nsin, ""); b.replaceWith(document.createTextNode("(put back: reopen this window)")); } catch { b.textContent = "Couldn't save"; } });
   document.querySelectorAll("[data-fxedit]").forEach(b => b.onclick = () => stationRowDialog(null, b.dataset.fxedit));
   document.querySelectorAll("[data-fxdone]").forEach(b => b.onclick = () => confirmInline(b, "Remove?", async () => { try { await S.db.doc(`stationfixes/${b.dataset.fxdone}`).delete(); S.stationFixes = (S.stationFixes || []).filter(x => x.id !== b.dataset.fxdone); rebuildStations(); render(); b.closest(".newst-row").remove(); } catch { b.textContent = "Couldn't remove"; } }));
   $("dExportFix")?.addEventListener("click", async () => {
@@ -4646,10 +4668,10 @@ async function remapMany(map) {
   let changed = 0; const m = id => map.get(id) || id;
   for (const src of S.sources) {
     const [tq, rq, pq] = await Promise.all([S.db.collection(`sources/${src.id}/tables`).get(), S.db.collection(`sources/${src.id}/trains`).get(), S.db.collection(`sources/${src.id}/rrpages`).get()]);
-    for (const d of tq.docs) { const t = d.data(); if ((t.rows || []).some(r => map.has(r.stationId))) { t.rows.forEach(r => { if (map.has(r.stationId)) r.stationId = m(r.stationId); }); await S.db.doc(`sources/${src.id}/tables/${d.id}`).set(t); changed++; } }
+    for (const d of tq.docs) { const t = structuredClone(d.data()); if ((t.rows || []).some(r => map.has(r.stationId))) { t.rows.forEach(r => { if (map.has(r.stationId)) r.stationId = m(r.stationId); }); await S.db.doc(`sources/${src.id}/tables/${d.id}`).set(t); changed++; } }
     for (const d of rq.docs) {
-      const w = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : d.data();
-      const fix = arr => (arr || []).forEach(x => { if (x && map.has(x.stationId)) x.stationId = m(x.stationId); });
+      const w = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : structuredClone(d.data());   // the database hands back read-only data: change a copy
+      const fix = arr => (arr || []).forEach(x => { if (x && map.has(x.stationId)) x.stationId = m(x.stationId); if (x && map.has(x.otherStationId)) x.otherStationId = m(x.otherStationId); });
       const before = JSON.stringify(w); fix(w.stops); fix(w.throughFrom); fix(w.throughTo); fix([w.continuesFrom, w.continuesAs]);
       (w.equipment || []).forEach(e => { if (map.has(e.from)) e.from = m(e.from); if (map.has(e.to)) e.to = m(e.to); });
       if (JSON.stringify(w) !== before) {
@@ -4657,7 +4679,7 @@ async function remapMany(map) {
         if (src.id === S.sourceId) { if (S.work.has(d.id)) S.work.set(d.id, { ...structuredClone(body), id: d.id }); if (S.trains.has(d.id)) S.trains.set(d.id, normTrain({ ...structuredClone(body), id: d.id })); }
       }
     }
-    for (const d of pq.docs) { const g = d.data(), before = JSON.stringify(g);
+    for (const d of pq.docs) { const g = structuredClone(d.data()), before = JSON.stringify(g);
       (g.lines || []).forEach(l => (l.stations || []).forEach(x => { if (map.has(x.stationId)) x.stationId = m(x.stationId); }));
       if (JSON.stringify(g) !== before) { await S.db.doc(`sources/${src.id}/rrpages/${d.id}`).set(g); rrGuide.set(`${src.id}|${d.id}`, g); changed++; } }
   }
@@ -4669,10 +4691,10 @@ async function remapStation(oldId, newId) {
   let changed = 0;
   for (const src of S.sources) {
     const [tq, rq] = await Promise.all([S.db.collection(`sources/${src.id}/tables`).get(), S.db.collection(`sources/${src.id}/trains`).get()]);
-    for (const d of tq.docs) { const t = d.data(); if ((t.rows || []).some(r => r.stationId === oldId)) { t.rows.forEach(r => { if (r.stationId === oldId) r.stationId = newId; }); await S.db.doc(`sources/${src.id}/tables/${d.id}`).set(t); changed++; } }
+    for (const d of tq.docs) { const t = structuredClone(d.data()); if ((t.rows || []).some(r => r.stationId === oldId)) { t.rows.forEach(r => { if (r.stationId === oldId) r.stationId = newId; }); await S.db.doc(`sources/${src.id}/tables/${d.id}`).set(t); changed++; } }
     for (const d of rq.docs) {
-      const w = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : d.data();
-      const fix = arr => (arr || []).forEach(x => { if (x?.stationId === oldId) x.stationId = newId; });
+      const w = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : structuredClone(d.data());   // the database hands back read-only data: change a copy
+      const fix = arr => (arr || []).forEach(x => { if (x?.stationId === oldId) x.stationId = newId; if (x?.otherStationId === oldId) x.otherStationId = newId; });
       const before = JSON.stringify(w); fix(w.stops); fix(w.throughFrom); fix(w.throughTo); fix([w.continuesFrom, w.continuesAs]);
       (w.equipment || []).forEach(e => { if (e.from === oldId) e.from = newId; if (e.to === oldId) e.to = newId; });   // equipment ends too
       if (JSON.stringify(w) !== before) {
@@ -4729,7 +4751,7 @@ async function groupNewStationRows() {
 async function exportNewStations(only) {
   if (!S.dl) { notice("Downloads aren't available in this view."); return; }
   const { group, used } = await newStationGroups();
-  const rows = (S.newStations || []).filter(n => !only || group.get(n.id) === only)
+  const rows = (S.newStations || []).filter(n => !n.keepOut && (!only || group.get(n.id) === only))
     .map(n => [group.get(n.id) || 5, NS_GROUPS[group.get(n.id) || 5], n.id, n.name, n.town, n.state, nsCountry(n), n.tz, n.notes, n.addedOn, [...(used.get(n.id) || [])].join("; ")])
     .sort((a, b) => a[0] - b[0] || String(a[5]).localeCompare(String(b[5])) || String(a[3]).localeCompare(String(b[3])));
   if (!rows.length) { notice(only ? "No priority stations are waiting to be added." : "No stations have been added here."); return; }
@@ -4848,6 +4870,7 @@ async function renderRailroads() {
   const el = $("rrPage"); if (!S.db) { el.innerHTML = `<div class="card">Saving isn't available in this view.</div>`; return; }
   const src0 = S.sources.find(x => x.id === S.sourceId), onDate = src0?.date || "", onlyActive = LS.get("rrActive", true) && !!onDate;
   await loadRRPages(S.sourceId);
+  if (LS.get("rrView", "list") === "consist") { const cr = S.railroads.find(x => x.id === LS.get("consistRR", "")); if (cr && src0) return renderConsistSheet(el, src0, cr); LS.set("rrView", "list"); }
   if (LS.get("rrView", "list") === "walk") { const wr = S.railroads.find(x => x.id === LS.get("walkRR", "")); if (wr) return renderTableWalk(el, src0, wr); LS.set("rrView", "sheet"); }
   if (LS.get("rrView", "list") === "sheet") return renderFreightSheet(el, src0, onDate);
   if (LS.get("rrView", "list") === "pages") return renderPagesSheet(el, src0, onDate);
@@ -5071,6 +5094,56 @@ function walkOptions(r, d) {
   const succ = rrSuccessors(r).flatMap(x => d.tables.filter(t => t.rr === x.abbrev).map(t => ({ t, via: x })));
   return [...own, ...succ].filter(o => !isFreightTable(o.t)).sort((a, b) => (a.via ? 1 : 0) - (b.via ? 1 : 0) || guideOrder(a.t, b.t));
 }
+// A railroad's cars train by train (Dylan, Dec 21): for guides that print equipment on its own pages (New Haven), every train of
+// the railroad in number order with its cars, edited in place. The cars are the train's own (train.equipment), so they show
+// wherever the train is printed. From/To are where each car runs (either direction), past this train's ends for through cars.
+async function renderConsistSheet(el, src, r) {
+  const trs = allTrainDocs().filter(t => !t._deleted && !t.copyOf && !t.setupOf && trRR(t) === r.abbrev && Object.keys(t.tables || {}).some(k => tableById(k))).sort((a, b) => Core.trainNoSort(a.trainNo, b.trainNo) || String(a.trainName || "").localeCompare(String(b.trainName || "")));
+  const ends = t => { try { const run = trainRun(t); return run.length > 1 ? `${stName(run[0].stationId)} – ${stName(run[run.length - 1].stationId)}` : ""; } catch { return ""; } };
+  const carRow = (t, e, i) => `<tr data-ct="${esc(t.id)}" data-ci="${i}">
+      <td class="eq-n">${i + 1}</td>
+      <td><input data-cq="type" list="carTypesC" value="${esc(e.type || "")}" placeholder="Car type" autocomplete="off" style="width:12em"></td>
+      <td><input data-cq="desc" value="${esc(e.desc || "")}" placeholder="e.g. 10 roomettes, 6 double bedrooms" autocomplete="off" style="width:22em"></td>
+      <td><input data-cst="from" class="${e.from ? "set" : ""}" value="${esc(e.from ? stLabel(e.from) : "")}" placeholder="From (blank: the train's ends)" autocomplete="off" style="width:14em"></td>
+      <td><input data-cst="to" class="${e.to ? "set" : ""}" value="${esc(e.to ? stLabel(e.to) : "")}" placeholder="To" autocomplete="off" style="width:14em"></td>
+      <td><input data-cq="days" value="${esc(e.days || "")}" placeholder="Days, if not every day the train runs" autocomplete="off" style="width:11em"></td>
+      <td><button class="ghost danger" tabindex="-1" data-cdel aria-label="Remove this car">✕</button></td></tr>`;
+  el.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+      <div class="row" style="gap:10px;align-items:baseline"><button class="small-btn" id="csBack">← ${esc(r.abbrev)} in ${esc(src.name.replace(/^Official Guide,?\s*/i, ""))}</button><h2 style="margin:0">${esc(rrLabel(r))}: cars train by train</h2></div>
+      <span class="small muted" id="csSaved"></span></div>
+    <p class="small muted" style="margin:6px 0 0">${trs.length} trains in number order. Type each train's cars as its equipment page lists them; they're saved on the train and shown on every table it's on. From and To are where the car runs (either direction): past this train's ends for a through car (a New York–Washington sleeper on a Boston–New York train). Leave them blank for the whole train. Enter in the last box adds another car.</p>
+    <datalist id="carTypesC">${CAR_TYPES.map(c => `<option value="${esc(c)}">`).join("")}</datalist>
+    <label class="row small" style="gap:6px;margin:8px 0 0"><input type="checkbox" id="csOnlyEmpty" ${LS.get("csOnlyEmpty", false) ? "checked" : ""}> Only trains with no cars yet</label></div>
+    ${trs.filter(t => !LS.get("csOnlyEmpty", false) || !(t.equipment || []).some(e => e.type || e.desc)).map(t => `<div class="card cs-train" data-cstrain="${esc(t.id)}" style="padding:8px 12px">
+      <div class="row" style="gap:10px;align-items:baseline;flex-wrap:wrap"><b>${esc(trLabel(t))}</b>${nameAfter(t) ? `<span>${esc(nameAfter(t))}</span>` : ""}<span class="small muted">${esc([t.frequency || "Daily", ends(t)].filter(Boolean).join(" · "))}</span>${t.eqUnconf ? `<span class="pill" title="Copied with the train from another guide">not checked</span><button class="linkish small" data-csok="${esc(t.id)}">✓ Same as printed</button>` : ""}
+        <span style="margin-left:auto" class="row small"><select data-cscopy="${esc(t.id)}" style="width:auto" aria-label="Copy cars from"><option value="">Copy cars from…</option>${trs.filter(x => x.id !== t.id && (x.equipment || []).length).map(x => `<option value="${esc(x.id)}">${esc(trLabel(x))}${nameAfter(x) ? " " + esc(nameAfter(x)) : ""}</option>`).join("")}</select></span></div>
+      <table class="sheet small" style="margin-top:4px"><tbody>${(t.equipment || []).map((e, i) => carRow(t, e, i)).join("")}</tbody></table>
+      <button class="small-btn" data-csadd="${esc(t.id)}" style="margin-top:4px">＋ Car</button></div>`).join("") || `<div class="card small muted">No trains of ${esc(rrLabel(r))} in ${esc(src.name)} yet.</div>`}`;
+  const timers = new Map(), saved = t => { if ($("csSaved")) $("csSaved").textContent = t; };
+  const save = id => { saved("Saving…"); clearTimeout(timers.get(id)); timers.set(id, setTimeout(async () => { try { await flushMany([id]); saved("Saved"); } catch { saved("Couldn't save"); } }, 600)); };
+  const list = id => { const w = edit(id); delete w.eqUnconf; return (w.equipment ||= []); };   // entering cars here checks copied ones
+  const redraw = (id, focusI, k = "type") => { const y = window.scrollY; renderConsistSheet(el, src, r).then(() => { window.scrollTo(0, y); if (focusI != null) { const f = el.querySelector(`tr[data-ct="${CSS.escape(id)}"][data-ci="${focusI}"] [data-cq="${k}"]`); f?.focus(); } }); };
+  const addCar = id => { list(id).push({ type: "" }); save(id); redraw(id, list(id).length - 1); };
+  $("csBack").onclick = () => { LS.set("rrView", "list"); rrSel = r.id; LS.set("rrSel", r.id); LS.set("rrTab", "g:" + src.id); renderRailroads(); };
+  $("csOnlyEmpty").onchange = e => { LS.set("csOnlyEmpty", e.target.checked); renderConsistSheet(el, src, r); };
+  el.querySelectorAll("[data-csadd]").forEach(b => b.onclick = () => addCar(b.dataset.csadd));
+  el.querySelectorAll("[data-csok]").forEach(b => b.onclick = async () => { delete edit(b.dataset.csok).eqUnconf; await flushMany([b.dataset.csok]); redraw(); });
+  el.querySelectorAll("[data-cscopy]").forEach(sel => sel.onchange = () => { const from = trainDoc(sel.value); if (!from) return; const id = sel.dataset.cscopy; list(id).push(...structuredClone(from.equipment || [])); save(id); redraw(id); });
+  el.querySelectorAll("tr[data-ct]").forEach(tr => {
+    const id = tr.dataset.ct, i = +tr.dataset.ci;
+    tr.querySelector("[data-cdel]").onclick = () => { list(id).splice(i, 1); save(id); redraw(); };
+    tr.querySelectorAll("[data-cq]").forEach(inp => {
+      inp.addEventListener("input", () => { const car = list(id)[i]; const v = inp.value; if (v.trim()) car[inp.dataset.cq] = v; else delete car[inp.dataset.cq]; save(id); });
+      inp.addEventListener("keydown", e => { if (e.key !== "Enter") return; e.preventDefault(); const next = el.querySelector(`tr[data-ct="${CSS.escape(id)}"][data-ci="${i + 1}"] [data-cq="${inp.dataset.cq}"]`); if (next) next.focus(); else addCar(id); });
+    });
+    tr.querySelectorAll("[data-cst]").forEach(inp => {
+      const k = inp.dataset.cst;
+      inp.addEventListener("input", () => { if (!inp.value.trim()) { delete list(id)[i][k]; inp.classList.remove("set"); save(id); return; } openPicker(inp, st => { list(id)[i][k] = st.id; inp.value = st.label; inp.classList.add("set"); save(id); }); });
+      inp.addEventListener("keydown", pickerKeys);
+      inp.addEventListener("blur", () => setTimeout(() => { if (pick?.input === inp) closePicker(); inp.value = stLabel(trainDoc(id)?.equipment?.[i]?.[k]); }, 150));
+    });
+  });
+}
 async function renderTableWalk(el, src, r) {
   if (!src) { el.innerHTML = `<div class="card">Open a guide first.</div>`; return; }
   const G = x => rrGuide.get(`${src.id}|${x.id}`) || {}, pr = rrPageRange(src.id, r), onDate = src.date || "";
@@ -5225,7 +5298,10 @@ async function renderFreightSheet(el, src0, onDate) {
   const linesRow = r => { const ls = G(r).lines || []; const c = (i, k, w, ph) => `<input data-fl="${esc(r.id)}" data-fli="${i}" data-flk="${k}" value="${esc(ls[i]?.[k] || "")}" placeholder="${ph}" autocomplete="off" style="width:${w}">`;
     return `<tr class="frlines" data-frlines="${esc(r.id)}"><td></td><td colspan="9"><table class="sheet small" style="margin:2px 0 6px"><thead><tr><th>Table</th><th>Page</th><th>Table name</th><th>Line or branch</th><th>From</th><th>To</th><th>Miles</th><th></th></tr></thead><tbody>
       ${ls.map((l, i) => `<tr>${l.freightOnly === false || !rrFreightOn(r, onDate, src.id) && l.tableNo && S.tables.some(t => t.rr === r.abbrev && t.tableNo === l.tableNo) ? `<td>${esc(l.tableNo || "")}</td><td>${esc(l.page || "")}</td><td class="muted">${esc(l.tableTitle || "")}</td>` : `<td>${c(i, "tableNo", "3.5em", "No.")}</td><td>${c(i, "page", "3.5em", "p.")}</td><td>${c(i, "tableTitle", "14em", "as printed")}</td>`}<td>${c(i, "name", "12em", "Main line")}</td><td>${c(i, "from", "10em", "")}</td><td>${c(i, "to", "10em", "")}</td><td>${c(i, "miles", "4em", "")}</td><td><button class="ghost danger" tabindex="-1" data-fldel="${esc(r.id)}" data-fli="${i}" aria-label="Remove this line">✕</button></td></tr>`).join("")}
-      </tbody></table><button class="small-btn" data-fladd="${esc(r.id)}" style="margin-bottom:6px">＋ Line or table</button></td></tr>`; };
+      </tbody></table><button class="small-btn" data-fladd="${esc(r.id)}" style="margin-bottom:6px">＋ Line or table</button>${(() => { const n = copyable(r).length; return n ? ` <button class="small-btn" data-flcopy="${esc(r.id)}" style="margin-bottom:6px" title="Its lines and tables-as-lines from ${esc(oth.name)} (with their station lists and miles), to change where this guide differs">Copy ${n} line${n === 1 ? "" : "s"} from ${esc(oth.name.replace(/^Official Guide,?\s*/i, ""))}</button>` : ""; })()}</td></tr>`; };
+  // the nearest guide's lines for this railroad that aren't here yet (Bessemer and Lake Erie, Nov 1970 → Nov 1968; Dylan Dec 20)
+  const lineKey = l => [l.tableNo, l.workNo, l.name, l.from, l.to].map(x => String(x || "").trim().toLowerCase()).join("|");
+  const copyable = r => { if (!oth) return []; const there = rrGuide.get(`${oth.id}|${r.id}`)?.lines || [], have = new Set((G(r).lines || []).map(lineKey)); return there.filter(l => !have.has(lineKey(l))); };
   // Done on this sheet (Dylan, Dec 20): Y done, P in progress, N not yet; a page whose railroads are all Y is hidden unless "Show finished pages"
   const DONE = [["", "N"], ["p", "P"], ["y", "Y"]];
   const doneOf = r => G(r).sheetDone || "";
@@ -5329,8 +5405,8 @@ async function renderFreightSheet(el, src0, onDate) {
   el.querySelectorAll('[data-frk="miles"]').forEach(inp => inp.addEventListener("change", () => {
     const id = inp.dataset.fr, x = milesExpr(inp.value);
     if (x) { inp.value = x.total; const has = id && (rrGuide.get(`${src.id}|${id}`)?.lines || []).length;
-      if (has) { setMiles(id, x.total, null); msg(`Route miles ${x.total}. It already has lines: Σ to change them.`); }
-      else { setMiles(id, x.total, x.parts); msg(`Route miles ${x.total}: ${x.parts.length} lines added (${x.parts.map(p => p.miles).join(" + ")}); Σ to name them.`); if (id) setTimeout(() => { renderFreightSheet(el, src0, onDate); }, 0); } }
+      if (has) { setMiles(id, x.total, null); msg(`Route miles ${x.total}. It already has lines: ▸ to change them.`); }
+      else { setMiles(id, x.total, x.parts); msg(`Route miles ${x.total}: ${x.parts.length} lines added (${x.parts.map(p => p.miles).join(" + ")}), open under the row to name them.`); if (id) { frOpen.add(id); frShut.delete(id); setTimeout(() => { renderFreightSheet(el, src0, onDate); }, 0); } } }
     else if (!id) frBlank.milesParts = null;
   }));
   el.querySelectorAll("[data-frsum]").forEach(b => b.onclick = () => {
@@ -5392,19 +5468,22 @@ async function renderFreightSheet(el, src0, onDate) {
   const wireWalk = b => b.onclick = () => { LS.set("walkRR", b.dataset.frwalk); LS.set("rrView", "walk"); LS.set("frScroll", window.scrollY); walkStep = null; renderRailroads(); };
   el.querySelectorAll("[data-frwalk]").forEach(wireWalk);
   // lines under a row
-  el.querySelectorAll("[data-frtog]").forEach(b => b.onclick = () => { const id = b.dataset.frtog, r = S.railroads.find(x => x.id === id); if (frLinesOpen(r)) { frOpen.delete(id); frShut.add(id); } else { frOpen.add(id); frShut.delete(id); if (!(G(r).lines || []).length) addLine(r); } renderFreightSheet(el, src0, onDate); focusLine(id, (G(r).lines || []).length - 1); });
+  el.querySelectorAll("[data-frtog]").forEach(b => b.onclick = () => { const id = b.dataset.frtog, r = S.railroads.find(x => x.id === id); if (frLinesOpen(r)) { frOpen.delete(id); frShut.add(id); } else { frOpen.add(id); frShut.delete(id); if (!(G(r).lines || []).length && !copyable(r).length) addLine(r); } renderFreightSheet(el, src0, onDate); focusLine(id, (G(r).lines || []).length - 1); });
   const focusLine = (id, i, k = "tableNo") => setTimeout(() => { const f = el.querySelector(`[data-fl="${CSS.escape(id)}"][data-fli="${i}"][data-flk="${k}"]`) || el.querySelector(`[data-fl="${CSS.escape(id)}"][data-fli="${i}"][data-flk="name"]`); if (f) { f.focus(); f.select?.(); } }, 0);
   const setLines = (r, ls) => { const key = `${src.id}|${r.id}`; remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null); const g = { ...(rrGuide.get(key) || {}), lines: ls }; if (ls.some(l => milesVal(l.miles))) { g.milesFromLines = true; g.miles = linesMiles(g); } rrGuide.set(key, g); saveOne(r); };
   const addLine = r => { const ls = [...(G(r).lines || [])], last = ls[ls.length - 1]; ls.push({ tableNo: "", page: last?.page || String(pgOf(r)?.[0] ?? ""), tableTitle: "", name: "", from: "", to: "", miles: "", ...(rrFreightOn(r, onDate, src.id) ? { freightOnly: true } : {}) }); setLines(r, ls); };
   el.querySelectorAll("[data-fladd]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.fladd); addLine(r); frOpen.add(r.id); renderFreightSheet(el, src0, onDate); focusLine(r.id, G(r).lines.length - 1); });
+  el.querySelectorAll("[data-flcopy]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.flcopy); const add = copyable(r).map(l => { const c = structuredClone(l); if (c.page) c.page = String(pgOf(r)?.[0] ?? ""); c.copiedFrom = oth.id; return c; });
+    const ls = [...(G(r).lines || []).filter(l => [l.tableNo, l.tableTitle, l.name, l.from, l.to, l.miles].some(v => String(v || "").trim())), ...add]; setLines(r, ls); frOpen.add(r.id); frShut.delete(r.id); renderFreightSheet(el, src0, onDate); msg(`${add.length} line${add.length === 1 ? "" : "s"} copied from ${oth.name}: change what differs in this guide. Pages are set to its first page here.`); });
   el.querySelectorAll("[data-fldel]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.fldel); const ls = [...(G(r).lines || [])]; ls.splice(+b.dataset.fli, 1); setLines(r, ls); if (!ls.length) { const g = { ...G(r) }; delete g.milesFromLines; rrGuide.set(`${src.id}|${r.id}`, g); } renderFreightSheet(el, src0, onDate); });
   el.querySelectorAll("[data-fl]").forEach(inp => {
     const r = S.railroads.find(x => x.id === inp.dataset.fl), i = +inp.dataset.fli, k = inp.dataset.flk;
     inp.addEventListener("input", () => { const ls = (G(r).lines || []).map(l => ({ ...l })); if (!ls[i]) return; ls[i][k] = inp.value; setLines(r, ls); if (k === "miles") { const mi = el.querySelector(`[data-fr="${CSS.escape(r.id)}"][data-frk="miles"]`); const t = el.querySelector(`tr[data-frrow="${CSS.escape(r.id)}"] td:nth-child(7) span`); if (t) t.firstChild.textContent = G(r).miles + " "; else if (mi) mi.value = G(r).miles; } });
+    if (k === "miles") inp.addEventListener("change", () => { const x = milesExpr(inp.value); if (!x) return; inp.value = x.total; const ls = (G(r).lines || []).map(l => ({ ...l })); if (!ls[i]) return; ls[i].miles = x.total; setLines(r, ls); const t = el.querySelector(`tr[data-frrow="${CSS.escape(r.id)}"] td:nth-child(7) span`); if (t) t.firstChild.textContent = G(r).miles + " "; });   // "12.4+3.1" or "168.6-148.9" works out on leaving the box
     inp.addEventListener("keydown", e => {
-      if (e.key === "Enter") { e.preventDefault(); const n = el.querySelector(`[data-fl="${CSS.escape(r.id)}"][data-fli="${i + 1}"][data-flk="${k}"]`); if (n) { n.focus(); n.select?.(); } else { addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); } }
+      if (e.key === "Enter") { e.preventDefault(); if (k === "miles") inp.dispatchEvent(new Event("change")); const n = el.querySelector(`[data-fl="${CSS.escape(r.id)}"][data-fli="${i + 1}"][data-flk="${k}"]`); if (n) { n.focus(); n.select?.(); } else { addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); } }
       // Tab out of the last box of the last line: a new line
-      if (e.key === "Tab" && !e.shiftKey && k === "miles" && i === (G(r).lines || []).length - 1) { e.preventDefault(); addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); }
+      if (e.key === "Tab" && !e.shiftKey && k === "miles" && i === (G(r).lines || []).length - 1) { e.preventDefault(); inp.dispatchEvent(new Event("change")); addLine(r); renderFreightSheet(el, src0, onDate); focusLine(r.id, i + 1); }
     });
   });
   el.querySelectorAll("[data-fropen]").forEach(b => b.onclick = () => { rrSel = b.dataset.fropen; LS.set("rrSel", rrSel); LS.set("rrView", "list"); LS.set("rrTab", "g:" + src.id); renderRailroads(); });
@@ -5555,26 +5634,43 @@ async function carryTable(src, t, mode, page, date, rr0, opts = {}) {
 async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", unconf = true } = {}) {
   const d = carryCache.get(src.id); if (!d) return 0;
   const picked = o => !only || only.has(o.id) || (o.copyOf && only.has(o.copyOf));
-  const ids = [];
+  const ids = [], rrHere = asRR || t.rr;
   for (const o of d.trains) {
     const e = o.tables?.[t.id]; if (!e || !picked(o)) continue;
-    if (trainDoc(o.id)?.tables?.[tid]) continue;   // already on this table
+    // one train of the other guide that ran over two railroads here (1970 PC Boston–Washington = 1968 NH Boston–New York + PC
+    // New York–Washington; Dylan Dec 21): the part on this railroad is its own record, linked as through cars where they meet
+    const have0 = trainDoc(o.id), split = have0 && !have0._deleted && trRR(have0) !== rrHere;
+    const id = split ? `${o.id}-${String(rrHere).replace(/[^A-Za-z0-9]/g, "")}` : o.id;
+    if (trainDoc(id)?.tables?.[tid]) continue;   // already on this table
     const stops = (o.stops || []).filter(s => s.tableId === t.id).map(s => { const c = structuredClone(s); c.tableId = tid; if (unconf && (c.arr || c.dep || c.pass)) c.unconf = true; return c; });
     const entry = { ...structuredClone(e), status: mode === "same" ? "added" : "adding" };
-    const have = trainDoc(o.id);
-    if (have && !have._deleted) { const w = edit(o.id); w.tables = { ...(w.tables || {}), [tid]: entry }; w.stops = [...(w.stops || []).filter(s => s.tableId !== tid), ...stops]; }
+    const have = trainDoc(id);
+    if (have && !have._deleted) { const w = edit(id); w.tables = { ...(w.tables || {}), [tid]: entry }; w.stops = [...(w.stops || []).filter(s => s.tableId !== tid), ...stops]; }
     else {
       const others = Object.keys(o.tables || {}).filter(k => k !== t.id);
       const ki = Object.fromEntries(Object.entries(o.knownIssues || {}).filter(([k]) => !others.some(x => k.includes(x))));
       const { tables: _t, stops: _s, progress: _p, updatedAt: _u, knownIssues: _k, id: _d, ...rest } = structuredClone(o);
-      remember(`${trainsPath()}/${o.id}`, null);
-      S.work.set(o.id, { ...rest, id: o.id, createdAt: new Date().toISOString(), carriedFrom: src.id, tables: { [tid]: entry }, stops, ...(Object.keys(ki).length ? { knownIssues: ki } : {}), ...(asRR ? { rr: asRR } : {}), ...(unconf && (rest.equipment || []).length ? { eqUnconf: true } : {}) });
-      edit(o.id);
+      remember(`${trainsPath()}/${id}`, null);
+      S.work.set(id, { ...rest, id, createdAt: new Date().toISOString(), carriedFrom: src.id, tables: { [tid]: entry }, stops, ...(Object.keys(ki).length ? { knownIssues: ki } : {}), ...((asRR || split) ? { rr: rrHere } : {}), ...(split ? { sameAs: { source: src.id, id: o.id }, splitFrom: o.id } : {}), ...(unconf && (rest.equipment || []).length ? { eqUnconf: true } : {}) });
+      edit(id);
     }
-    ids.push(o.id);
+    if (split) { linkSplit(have0.id, id); ids.push(have0.id); }
+    ids.push(id);
   }
-  await flushMany(ids);
+  await flushMany([...new Set(ids)]);
   return ids.length;
+}
+// through-car links between the two railroads' parts of one train, at the station they share: the part that ends there
+// runs on into the part that starts there. A link already typed with only the other train's number becomes this one.
+function linkSplit(aId, bId) {
+  const a = edit(aId), b = edit(bId), aSt = new Map((a.stops || []).filter(s => s.stationId).map(s => [s.stationId, s]));
+  const at = (b.stops || []).find(s => s.stationId && aSt.has(s.stationId)); if (!at) return;
+  const sa = aSt.get(at.stationId), aEnds = !!(sa.arr && !sa.dep) || !!(at.dep && !at.arr);
+  const [from, to] = aEnds ? [a, b] : [b, a];
+  const put = (w, key, other) => { const L = (w[key] ||= []); const same = L.find(l => l.trainId === other.id || (!l.trainId && String(l.trainNo) === String(other.trainNo) && (!l.rr || l.rr === trRR(other))));
+    if (same) Object.assign(same, { trainId: other.id, trainNo: other.trainNo, rr: trRR(other), stationId: same.stationId || at.stationId });
+    else L.push({ rr: trRR(other), trainId: other.id, trainNo: other.trainNo, stationId: at.stationId }); };
+  put(from, "throughTo", to); put(to, "throughFrom", from);
 }
 async function carrySection(src, r) {
   const doc = await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).get().catch(() => null);
@@ -5652,7 +5748,7 @@ function rrGuideHTML(r) {
       <label class="row small" style="gap:6px;margin:4px 0 0"><input type="checkbox" id="rrFrOnly" ${g.freightOnly ? "checked" : ""}> Freight only in this guide <span class="muted">(listed on the Freight-only sheet)</span></label>`}
     ${g === null ? "" : rrMapsHTML(r, g)}
     ${g === null ? "" : rrLinesHTML(r, g)}
-    ${r.kind === "freight" && !trs.length ? "" : `<details class="rrconsist" ${trs.length && trs.length <= 40 ? "open" : ""}><summary><b>Consist by train</b> <span class="small muted">${trs.length} train${trs.length === 1 ? "" : "s"} in this guide, whichever table they were entered from. Edit a train's cars on its own page.</span></summary>
+    ${r.kind === "freight" && !trs.length ? "" : `<details class="rrconsist" ${trs.length && trs.length <= 40 ? "open" : ""}><summary><b>Consist by train</b> <span class="small muted">${trs.length} train${trs.length === 1 ? "" : "s"} in this guide, whichever table they were entered from.</span>${trs.length && !S.viewOnly ? ` <button class="small-btn" data-consist="${esc(r.id)}" title="Every train of this railroad in number order, to enter the cars from the Guide's equipment pages; they stay with the train on every table it's on">Enter cars train by train →</button>` : ""}</summary>
       ${trs.length ? `<table class="sheet small rrcons"><thead><tr><th>Train</th><th>Days</th><th>Cars and services</th></tr></thead><tbody>${trs.map(t => `<tr><td><button class="linkish" data-gotbl='${esc(JSON.stringify({ source: src.id, table: firstTable(t), train: t.id, mode: "train" }))}'>${esc(trLabel(t))}</button>${nameAfter(t) ? `<div class="muted">${esc(nameAfter(t))}</div>` : ""}</td><td>${esc(t.frequency || "Daily")}</td><td${t.eqUnconf ? ` style="color:#80868b;font-style:italic"` : ""}>${(t.equipment || []).filter(e => e.type || e.desc).map(e => `<div>${esc(eqLine(e))}</div>`).join("") || `<span class="muted">none entered</span>`}${t.eqUnconf && !S.viewOnly ? `<div class="row" style="gap:6px;font-style:normal"><span class="pill" title="Copied with the train from another guide">not checked</span><button class="linkish" data-eqok="${esc(t.id)}">✓ Same as printed</button></div>` : ""}</td></tr>`).join("")}</tbody></table>${trs.some(t => t.eqUnconf) && !S.viewOnly ? `<button class="small-btn" id="eqOkAll" style="margin-top:6px" title="Every car list still marked not checked matches the Guide">✓ Mark all ${trs.filter(t => t.eqUnconf).length} not-checked consists as printed</button>` : ""}` : `<p class="small muted">No trains of this railroad in ${esc(src.name)}.</p>`}
     </details>`}`;
 }
@@ -5704,6 +5800,7 @@ function wireRRGuide(r) {
   // cars copied with trains from another guide, checked against this one (Dylan, Dec 20)
   const eqOk = async ids => { for (const id of ids) delete edit(id).eqUnconf; await flushMany(ids); renderRailroads(); };
   el?.querySelectorAll("[data-eqok]").forEach(b => b.onclick = () => eqOk([b.dataset.eqok]));
+  el?.querySelectorAll("[data-consist]").forEach(b => b.onclick = e => { e.preventDefault(); LS.set("consistRR", b.dataset.consist); LS.set("rrView", "consist"); renderRailroads(); window.scrollTo(0, 0); });
   if ($("eqOkAll")) $("eqOkAll").onclick = () => eqOk([...new Set([...S.trains.keys(), ...S.work.keys()])].map(trainDoc).filter(t => t && !t._deleted && t.eqUnconf && trRR(t) === r.abbrev).map(t => t.id));
   const key = `${S.sourceId}|${r.id}`;
   const save = (now) => {
@@ -6087,20 +6184,24 @@ function renderTrainsPage() {
       return `<li>${o ? `<button class="linkish" data-mtsel="${esc(o.id)}">${esc(lab)}</button>` : esc(lab)}${o?.trainName ? ` <span class="small muted">${esc(o.trainName)}</span>` : ""}${c.stationId ? ` at ${esc(stName(c.stationId))}` : ""}${c.days ? ` <span class="small" style="font-weight:600">· ${esc(c.days)}</span>` : ""}</li>`; }).join("") || `<li class="small muted" style="list-style:none;margin-left:-18px">None</li>`;
     const eq = (tr.equipment || []).filter(e => e.type || e.desc);
     const shareN = (x, y) => { const a = new Set(mrg(x).map(z => z.stationId)); return mrg(y).filter(z => a.has(z.stationId)).length; };
+    // a placeholder printed with times but no number (NH Table 2's New York–Washington legs, Dylan Dec 21): it's the train whose times agree
+    const tMin = v => v && /^\d{1,2}:\d{2}/.test(v) ? (+v.split(":")[0]) * 60 + (+v.split(":")[1].slice(0, 2)) : null;
+    const near = (a, b) => { const x = tMin(a), y = tMin(b); if (x == null || y == null) return false; const d = Math.abs(x - y) % 1440; return Math.min(d, 1440 - d) <= 3; };
+    const timeHits = (x, y) => { const a = new Map(mrg(x).map(z => [z.stationId, z])); return mrg(y).filter(z => { const o = a.get(z.stationId); return o && (near(o.arr, z.arr) || near(o.dep, z.dep) || near(o.arr || o.dep, z.arr || z.dep)); }); };
     const phBox = () => {
       if (S.viewOnly) return "";
       const rr = trRR(tr);
       if (tr.unnumbered && !tr.trainNo) return `<div class="small muted" style="margin:4px 0">Unnumbered ${esc(rr)} train (the guide never gives it a number). <label class="row small" style="gap:6px;display:inline-flex"><input type="checkbox" id="phUn" checked> keep as unnumbered</label> <input id="phDesc" value="${esc(tr.description || "")}" placeholder="Description" style="width:280px" autocomplete="off" aria-label="Description"></div>`;
       if (tr.placeholder && !tr.trainNo) {
-        const cands = trs.filter(x => x.id !== tr.id && !x.placeholder && x.trainNo && trRR(x) === rr).map(x => ({ x, n: shareN(tr, x) })).sort((a, b) => b.n - a.n || Core.trainNoSort(a.x.trainNo, b.x.trainNo));
+        const cands = trs.filter(x => x.id !== tr.id && !x.placeholder && x.trainNo && trRR(x) === rr).map(x => ({ x, n: shareN(tr, x), hits: timeHits(tr, x) })).sort((a, b) => b.hits.length - a.hits.length || b.n - a.n || Core.trainNoSort(a.x.trainNo, b.x.trainNo));
         return `<div class="linkfix"><h3 style="margin:0">${tr.unnumbered ? `Unnumbered ${esc(rr)} connecting train` : `Placeholder: ${esc(rr)} train, number not known yet`}</h3>
           <label class="row small" style="gap:6px;margin:4px 0"><input type="checkbox" id="phUn" ${tr.unnumbered ? "checked" : ""}> This train never has a number (a connecting ${esc(rr)} train the guide shows only with a time). Keep it as it is.</label>
           <label class="f" style="margin:4px 0"><span>Description</span><input id="phDesc" value="${esc(tr.description || "")}" placeholder="e.g. Chicago to Atlanta leg shown on L&N Table 1" autocomplete="off"></label>
-          ${cands.length ? `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><select id="phTarget" aria-label="Real train">${cands.map(({ x, n }) => `<option value="${esc(x.id)}">${esc(trLabel(x))}${nameAfter(x) ? " " + esc(nameAfter(x)) : ""} · ${n} shared station${n === 1 ? "" : "s"}</option>`).join("")}</select><button class="small-btn" id="phMerge" title="Moves this placeholder's stops and links into that train">This is that train: merge</button></div>` : `<p class="small muted" style="margin:2px 0">No numbered ${esc(rr)} trains entered yet. When you reach ${esc(rr)}'s tables, enter the train and come back here to merge this into it.</p>`}
+          ${cands.length ? `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><select id="phTarget" aria-label="Real train">${cands.map(({ x, n, hits }) => `<option value="${esc(x.id)}">${esc(trLabel(x))}${nameAfter(x) ? " " + esc(nameAfter(x)) : ""} · ${hits.length ? `times agree at ${esc(hits.map(z => `${stName(z.stationId)} ${z.dep || z.arr}`).join(", "))}` : `${n} shared station${n === 1 ? "" : "s"}`}</option>`).join("")}</select><button class="small-btn" id="phMerge" title="Moves this placeholder's stops and links into that train">This is that train: merge</button></div>` : `<p class="small muted" style="margin:2px 0">No numbered ${esc(rr)} trains entered yet. When you reach ${esc(rr)}'s tables, enter the train and come back here to merge this into it.</p>`}
           <div class="row" style="gap:6px;align-items:center;margin-top:6px"><input id="phNo" placeholder="or type its number now" style="width:150px" autocomplete="off"><button class="small-btn" id="phSetNo">Use this number</button></div></div>`;
       }
-      const waiting = trs.filter(x => x.placeholder && !x.unnumbered && !x.trainNo && x.id !== tr.id && trRR(x) === rr).map(x => ({ x, n: shareN(tr, x) })).sort((a, b) => b.n - a.n);
-      return waiting.length ? `<div class="linkfix"><h3 style="margin:0">${waiting.length} unnumbered ${esc(rr)} placeholder${waiting.length === 1 ? "" : "s"} waiting</h3><p class="small muted" style="margin:2px 0">Is this train one of them? Merging moves the placeholder's stops and links onto this train.</p><ul>${waiting.map(({ x, n }) => `<li>${esc(x.description || "(no description)")} <span class="small muted">${n} shared station${n === 1 ? "" : "s"}${Object.keys(x.tables || {}).filter(k => tableById(k)).map(k => " · " + esc(tblName(k))).join("")}</span> <button class="small-btn" data-phmerge="${esc(x.id)}|${esc(tr.id)}">Merge into this train</button> <button class="linkish small" data-mtsel="${esc(x.id)}">Open</button></li>`).join("")}</ul></div>` : "";
+      const waiting = trs.filter(x => x.placeholder && !x.unnumbered && !x.trainNo && x.id !== tr.id && trRR(x) === rr).map(x => ({ x, n: shareN(tr, x), hits: timeHits(tr, x) })).sort((a, b) => b.hits.length - a.hits.length || b.n - a.n);
+      return waiting.length ? `<div class="linkfix"><h3 style="margin:0">${waiting.length} unnumbered ${esc(rr)} placeholder${waiting.length === 1 ? "" : "s"} waiting</h3><p class="small muted" style="margin:2px 0">Is this train one of them? Merging moves the placeholder's stops and links onto this train.</p><ul>${waiting.map(({ x, n, hits }) => `<li>${esc(x.description || "(no description)")} ${hits.length ? `<span class="small" style="color:var(--accent);font-weight:600">times agree at ${esc(hits.map(z => `${stName(z.stationId)} ${z.dep || z.arr}`).join(", "))}</span> ` : ""}<span class="small muted">${n} shared station${n === 1 ? "" : "s"}${Object.keys(x.tables || {}).filter(k => tableById(k)).map(k => " · " + esc(tblName(k))).join("")}</span> <button class="small-btn" data-phmerge="${esc(x.id)}|${esc(tr.id)}">Merge into this train</button> <button class="linkish small" data-mtsel="${esc(x.id)}">Open</button></li>`).join("")}</ul></div>` : "";
     };
     right = `<div class="card">
       <div class="row" style="justify-content:space-between;align-items:center"><button class="linkish small" data-mtsel="">← All trains</button>${S.viewOnly ? "" : `<button class="small-btn" id="mtListToggle" title="Hide or show the list of trains on the left">${listHidden ? "▸ Show train list" : "◂ Hide train list"}</button>`}</div>
@@ -6788,8 +6889,8 @@ function trainIssues(tr, tablesMap) {
     const st = (tr.stops || []).filter(s => s.tableId === k && s.stationId);
     if (!st.length) { if (!tr.tables[k]?.main && mainTables().has(k)) continue; out.push({ table: k, text: "no stations yet" }); continue; }   // a reference train shows its times from its own tables
     const cond = !!tablesMap.get(k)?.condensed;
-    const untimed = cond ? [] : st.filter(s => !s.pass && !s.arr && !s.dep && !s.mark);   // a mark with no time ("f –") is printed that way
-    if (untimed.length) out.push({ table: k, text: `${untimed.length} stop${untimed.length > 1 ? "s" : ""} without a time (${untimed.slice(0, 3).map(s => S.stById.get(s.stationId)?.name || s.stationId).join(", ")}${untimed.length > 3 ? "…" : ""})` });
+    const untimed = cond ? [] : st.filter(s => !s.pass && !s.arr && !s.dep && !s.mark && !s.timeIgnored);   // estimated on the map (no time printed: E&N, Dylan Dec 20) isn't missing   // a mark with no time ("f –") is printed that way
+    if (untimed.length) out.push({ table: k, text: `${untimed.length} stop${untimed.length > 1 ? "s" : ""} without a time (${untimed.slice(0, 3).map(s => S.stById.get(s.stationId)?.name || s.stationId).join(", ")}${untimed.length > 3 ? "…" : ""})`, fix: "estimate" });
     if (outOfOrder(st, tablesMap)) { out.push({ table: k, text: "stops aren't in time order", fix: "reverse" }); continue; }
     const slip = amPmSlip(st, tablesMap); if (slip) out.push({ table: k, text: `${S.stById.get(slip.s.stationId)?.name || slip.s.stationId} at ${Core.fmt12(slip.s[slip.f])} ${slip.alt ? `looks 12 hours off (it would fit at ${Core.fmt12(slip.alt)})` : "doesn't fit between the stops either side of it"}` });
     if (cond) continue;
@@ -6878,7 +6979,7 @@ async function renderHome() {
   // needs attention
   const attn = [];
   for (const d of data) { const tm = new Map(d.tables.map(t => [t.id, t]));
-    for (const tr of d.trains.filter(t => !t.copyOf && !futureRR(t, d.tables))) for (const is of trainIssues(tr, tm).filter(is => !(tr.knownIssues || {})[`check|${is.table}|${is.text}`])) attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id, mode: "train" }))}'>${trL(tr)}</button> <span class="small muted">${esc(tm.get(is.table) ? `${tm.get(is.table).rr} ${tlab(tm.get(is.table))}` : "")}${data.filter(x => x.tables.length).length > 1 ? " · " + esc(d.src.name) : ""}</span> — ${esc(is.text)}${is.fix === "reverse" ? ` <button class="small-btn" data-rev='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id }))}'>Put stops in time order</button>` : ""}</li>`); }
+    for (const tr of d.trains.filter(t => !t.copyOf && !futureRR(t, d.tables))) for (const is of trainIssues(tr, tm).filter(is => !(tr.knownIssues || {})[`check|${is.table}|${is.text}`])) attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id, mode: "train" }))}'>${trL(tr)}</button> <span class="small muted">${esc(tm.get(is.table) ? `${tm.get(is.table).rr} ${tlab(tm.get(is.table))}` : "")}${data.filter(x => x.tables.length).length > 1 ? " · " + esc(d.src.name) : ""}</span> — ${esc(is.text)}${is.fix === "estimate" ? ` <button class="small-btn" data-est='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id }))}' title="These stations are printed with no time: the map places the train there at the average speed between the timed stops either side, with a one-minute stop">No time printed: estimate them</button>` : ""}${is.fix === "reverse" ? ` <button class="small-btn" data-rev='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id }))}'>Put stops in time order</button>` : ""}</li>`); }
   // a table whose page isn't among its railroad's pages in that guide (Dylan, Nov 27: copied tables keep landing on the wrong page)
   for (const d of data) for (const t of d.tables) { const r = S.rrByAbbrev?.get(t.rr), pr = r && rrPageRange(d.src.id, r), pg = String(t.page || "").match(/\d+/);
     if (!pr) continue;
@@ -6956,6 +7057,7 @@ async function renderHome() {
   el.querySelectorAll("[data-todogo]").forEach(b => b.onclick = () => { if (b.dataset.src && b.dataset.src !== S.sourceId) { S.sourceId = b.dataset.src; LS.set("source", S.sourceId); subscribeSource(); } mtSel = b.dataset.todogo; LS.set("mtAll", false); mtFilter = "all"; showPage("trains"); });
   el.querySelectorAll("[data-editpage]").forEach(b => b.onclick = () => { const o = JSON.parse(b.dataset.go); goTo({ ...o, then: () => tableDialog(curTable()) }); });
   el.querySelectorAll("[data-tstat]").forEach(s => { s.disabled = !S.db; s.onchange = () => { setTableStatus(s.dataset.tstat, s.value); s.className = `tstat ts-${s.value}`; }; });
+  el.querySelectorAll("[data-est]").forEach(b => b.onclick = () => { const o = JSON.parse(b.dataset.est); goTo({ ...o, mode: "train", then: () => { const w = edit(o.train), list = tStops(w); let n = 0; list.forEach(q => { if (q.tableId === o.table && q.stationId && !q.pass && !q.arr && !q.dep && !q.mark) { q.timeIgnored = true; n++; } }); setTableStops(w, list); renderEntry(); notice(`${n} stop${n === 1 ? "" : "s"} with no time printed will be estimated on the map. Use Undo if that wasn't right.`); } }); });
   el.querySelectorAll("[data-rev]").forEach(b => b.onclick = () => { const o = JSON.parse(b.dataset.rev); goTo({ ...o, mode: "train", then: () => { const w = edit(o.train); setTableStops(w, timeOrder(tStops(w))); renderEntry(); notice("Stops put in the order their times run. Use Undo if that wasn't right."); } }); });
   el.querySelectorAll("[data-newtable]").forEach(b => b.onclick = () => { if (b.dataset.nrr) LS.set("rr", b.dataset.nrr); goTo({ source: b.dataset.newtable, then: () => tableDialog(null) }); });
   $("hStations").onclick = () => $("btnStations").click(); $("hRailroads").onclick = () => showPage("railroads"); if ($("hNewSt")) $("hNewSt").onclick = () => $("btnStations").click();
