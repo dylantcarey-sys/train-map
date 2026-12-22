@@ -4106,7 +4106,18 @@ function addSeveralDialog() {
       const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; // "401-67", "523-521-27": trains printed together in one column (each runs on into the next; through cars, or add "conn"), unless a train has that number
       let p1 = part.trim(), chainConn = false; const cm2 = p1.match(/^(.*\d[A-Za-z]?)\s+(conn|c)$/i); if (cm2 && /\d-\d/.test(cm2[1])) { p1 = cm2[1]; chainConn = true; }
       const known = no => all0.some(x => x.trainNo === no && !x._deleted);
-      // "401-67": a connection (change trains); "401>67": through cars (Dylan, Dec 21). Mixed chains work too ("523-521>27").
+      // "401-67": a connection (change trains); "401>67": through cars (Dylan, Dec 21). Mixed chains work too ("523-521>27"),
+      // and any train in a chain can be another railroad's: "354-414-PC 428"
+      { const PIECE = "(?:[A-Za-z][A-Za-z&.]*\\s*)?\\d+[A-Za-z]?", ch = p1.match(new RegExp(`^${PIECE}(?:\\s*[->]\\s*${PIECE})+$`));
+        if (ch && /[A-Za-z]{2}|[A-Za-z]\s*\d/.test(p1) && (p1.includes(">") || !known(p1))) {
+          const parts = p1.split(/\s*([->])\s*(?=[A-Za-z]|\d)/), out = [];
+          for (let j = 0; j < parts.length; j += 2) {
+            const m = parts[j].match(/^([A-Za-z][A-Za-z&.]*)?\s*(\d+[A-Za-z]?)$/); if (!m) { out.length = 0; break; }
+            const rr = m[1] ? rrOf(m[1]) : t.rr; if (!rr) { out.length = 0; break; }
+            out.push(j ? { rr, no: m[2], cont: ">", chain: true, conn: parts[j - 1] === "-" || chainConn } : withName({ rr, no: m[2] }));
+          }
+          if (out.length) return out;
+        } }
       p1 = p1.replace(/\s*>\s*/g, ">");
       return p1.split(/\s+/).filter(Boolean).flatMap(no => {
         if (!/^\d+[A-Za-z]?(?:[->]\d+[A-Za-z]?)+$/.test(no) || (!no.includes(">") && known(no))) return [withName({ rr: t.rr, no })];
