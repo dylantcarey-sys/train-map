@@ -27,6 +27,7 @@ Dylan's personal project: historic passenger timetables (starting with the April
 4. Before publishing, read `presence/desk` with ArtifactData (get). If `dialogOpen` is true and `at` is within the last 2 hours, Dylan has a pop-up open: don't publish (or write data); tell him it's ready and wait until he says go or the flag clears. Building and testing locally is always fine.
 5. Publish `desk/dist/timetable-desk.html` with the Artifact tool to the Desk's URL: https://claude.ai/artifact/5Q5YhkF8LaqtskkSX1gTBe (keep its capabilities: db, downloads, user).
 6. Commit the source and the built file together.
+7. Assume Dylan has merged each PR once it's opened (Dec 21): start every change on a fresh branch from `origin/main`, never add commits to a branch whose PR is already open.
 
 ## Changing the map
 
@@ -147,4 +148,6 @@ Stored in the artifact's database (edit with the ArtifactData tool, same URL). O
 - Repeat columns' own marks (Dylan, Dec 21): the column dialog (✎ over a repeat column in the table view) has a mark box beside each station with a stop; it starts as the train's own mark, and what differs is saved as the column's `cellMarks` {rid: mark} ("" for no mark). A through link no longer pulls a train out of a repeat column of that same train it was put in by hand (NH Table 5: 103 in the 99-103 column, linked from 99; UP Table 1 Nov 1970: 105 now stays in the City of Portland column).
 - A timetable printed as two stacked halves with their own station lists (NH Table 5: New York–Springfield above, Springfield–New York below) is one table: the second half starts with a section line marked new panel, labelled ("Springfield to New York").
 - **＋ Same stations, reversed…** (grid, beside Add trains or stations; Dylan, Dec 21): adds a new-panel section line (heading defaults to "<last station> to <first station>") and the last panel's rows again bottom to top (stations, row zones and plain section lines; no miles), for the other direction printed as its own half of the table.
+- Bringing trains in with their times on a table printed in halves (Dylan, Dec 21; NH Table 7): `fillFromRows` fills only the half (`panelFor`) whose station order best fits the train's run (most stations in the same order; a half where the train already has stops wins), and a station printed on two rows there (arrival row, departure row) gets its arrival on the first and departure on the second.
+- Add trains, "401-67" / "523-521-27" (Dylan, Dec 21): trains printed together in one column; each is added and placed in the first one's column (`col`), linked as through cars from the one before (add " conn" for connections). A number like "99-103" stays one train if a train already has it.
 

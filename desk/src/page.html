@@ -2297,6 +2297,17 @@ function freqChange(sel, set, after) {
 }
 // mode "this": a train on this table (its stations here); mode "other": a train on another table (pick which table, or all combined)
 // grid: give a train already entered elsewhere its times at this table's existing rows (stations it has on other tables)
+// the half of a table (panels split by section lines marked "new panel") whose station order best fits a train's run: most of its stations in the same order;
+// one where the train already has stops wins. A table in one piece is returned whole.
+function panelFor(t, seq, rids = []) {
+  const rows = t.rows || [], panels = [[]];
+  rows.forEach(r => { if (r.divider && r.panel && panels[panels.length - 1].some(x => !x.divider)) panels.push([]); panels[panels.length - 1].push(r); });
+  if (panels.length < 2) return rows;
+  const have = panels.find(p => rids.some(id => p.some(r => r.rid === id))); if (have) return have;
+  const fit = p => { const pos = seq.map(sid => p.findIndex(r => r.stationId === sid)).filter(i => i >= 0); const tails = []; for (const x of pos) { let lo = 0, hi = tails.length; while (lo < hi) { const m = (lo + hi) >> 1; if (tails[m] < x) lo = m + 1; else hi = m; } tails[lo] = x; } return tails.length; };
+  let best = panels[0], bs = -1; for (const p of panels) { const f = fit(p); if (f > bs) { best = p; bs = f; } }
+  return best;
+}
 function fillFromRows(id, only) {
   const T = S.tableId, t = curTable(); const w = edit(id);
   const srcKeys = Object.keys(w.tables || {}).filter(k => k !== T);
@@ -2304,17 +2315,24 @@ function fillFromRows(id, only) {
   const src = Core.mergeStops(srcKeys.map(k => ({ key: k, stops: (w.stops || []).filter(s => s.tableId === k) })), tzOffFn()).stops.filter(s => s.stationId);
   const here = tStops(w), haveRid = new Set(here.map(s => s.rid).filter(Boolean)), haveSt = new Set(here.map(s => s.stationId));
   const usedSrc = new Set(); let added = [];
-  for (const r of t.rows || []) {
-    if (haveRid.has(r.rid) || haveSt.has(r.stationId)) continue;
+  // a table printed in two halves (NH Table 7: New York–Boston, then Boston–New York; Dylan, Dec 21): fill the half the train runs through in its own order
+  const rows = panelFor(t, src.map(s => s.stationId), here.map(s => s.rid));
+  const nRows = new Map(); for (const r of rows) if (r.stationId) nRows.set(r.stationId, (nRows.get(r.stationId) || 0) + 1);
+  const split = new Map();   // a station printed on an arrival row and a departure row gets its arrival on the first and departure on the second
+  for (const r of rows) {
+    if (r.divider || haveRid.has(r.rid) || haveSt.has(r.stationId)) continue;
     if (only && !only.has(r.stationId)) continue;
+    const stopOf = (s, x) => ({ ...newStop(), rid: r.rid, stationId: s.stationId, tz: s.tz || "", arr: "", dep: "", single: false, pass: !!s.pass, mark: s.mark || "", days: s.days || "", ...(s.daysAuto ? { daysAuto: s.daysAuto } : {}), notes: s.notes || "", ...x });
+    if (split.has(r.stationId)) { const k = split.get(r.stationId); split.delete(r.stationId); added.push({ k, st: stopOf(src[k], { dep: src[k].dep, mark: "" }) }); continue; }
     const k = src.findIndex((s, i) => !usedSrc.has(i) && s.stationId === r.stationId); if (k < 0) continue;
     usedSrc.add(k); const s = src[k];
-    added.push({ k, st: { ...newStop(), rid: r.rid, stationId: s.stationId, tz: s.tz || "", arr: s.arr || "", dep: s.dep || "", single: !!s.single, pass: !!s.pass, mark: s.mark || "", days: s.days || "", ...(s.daysAuto ? { daysAuto: s.daysAuto } : {}), notes: s.notes || "" } });
+    if (s.arr && s.dep && nRows.get(r.stationId) > 1) { split.set(r.stationId, k); added.push({ k, st: stopOf(s, { arr: s.arr }) }); continue; }
+    added.push({ k, st: stopOf(s, { arr: s.arr || "", dep: s.dep || "", single: !!s.single }) });
   }
   if (added.length) {
     // keep the train's travel order: new stops go where they fall in its run, around any stops already here
     const order = new Map(src.map((s, i) => [s.stationId, i]));
-    const list = [...here, ...added.map(x => x.st)].sort((a, b) => (order.get(a.stationId) ?? 1e6) - (order.get(b.stationId) ?? 1e6));
+    const list = [...here, ...added.map(x => x.st)].map((st, i) => ({ st, i })).sort((a, b) => ((order.get(a.st.stationId) ?? 1e6) - (order.get(b.st.stationId) ?? 1e6)) || ((a.st.arr && !a.st.dep ? 0 : 1) - (b.st.arr && !b.st.dep ? 0 : 1)) || a.i - b.i).map(x => x.st);
     setTableStops(w, list); autoAdvance(w);
   }
   const rowSt = new Set((t.rows || []).map(r => r.stationId));
@@ -3602,12 +3620,16 @@ function addSeveralDialog() {
     // another railroad's train printed with no number (NH Table 2's Penn Central legs, Dylan Dec 21): "PC ?" is a placeholder column;
     // "173 > PC" is No. 173 running on into one (through cars), "175 < PC" No. 175 coming off one
     const rrOf = c => S.railroads.find(r => r.abbrev.toLowerCase() === String(c).toLowerCase())?.abbrev;
+    const all0 = [...new Set([...S.trains.keys(), ...S.work.keys()])].map(trainDoc).filter(Boolean);
     const toks = raw.split(/[\n,;]+/).flatMap(p0 => { let part0 = p0.trim(), tail = null;
       const q = part0.match(/^([A-Za-z][A-Za-z&.\-]*)\s*\?$/); if (q && rrOf(q[1])) return [{ rr: rrOf(q[1]), no: "?", ph: true }];
       const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*(\?|[0-9][0-9A-Za-z\-]*)?(?:\s+(conn|c))?$/i); if (cm && rrOf(cm[3])) { part0 = cm[1]; const known = cm[4] && cm[4] !== "?"; tail = { rr: rrOf(cm[3]), no: known ? cm[4] : "?", ph: !known, cont: cm[2], conn: !!cm[5] }; }
       return [...parseTok(part0), ...(tail ? [tail] : [])]; });
     function parseTok(part0) { const [part, ...nm] = part0.trim().split(/\s*:\s+|\s+[-–—]\s+/); const name = nm.join(" - ").trim(); const withName = x => name ? { ...x, name } : x;
-      const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; return part.trim().split(/\s+/).filter(Boolean).map(no => withName({ rr: t.rr, no })); }
+      const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; // "401-67", "523-521-27": trains printed together in one column (each runs on into the next; through cars, or add "conn"), unless a train has that number
+      let p1 = part.trim(), chainConn = false; const cm2 = p1.match(/^(.*\d[A-Za-z]?)\s+(conn|c)$/i); if (cm2 && /\d-\d/.test(cm2[1])) { p1 = cm2[1]; chainConn = true; }
+      const known = no => all0.some(x => x.trainNo === no && !x._deleted);
+      return p1.split(/\s+/).filter(Boolean).flatMap(no => /^\d+[A-Za-z]?(?:-\d+[A-Za-z]?)+$/.test(no) && !known(no) ? no.split("-").map((n, j) => j ? { rr: t.rr, no: n, cont: ">", chain: true, conn: chainConn } : withName({ rr: t.rr, no: n })) : [withName({ rr: t.rr, no })]); }
     const here = trainsInTable(), all = [...new Set([...S.trains.keys(), ...S.work.keys()])].map(trainDoc).filter(x => x && !x._deleted);
     const seen = new Set(); const items = [];
     // one number can belong to two different trains run on the same schedule (Santa Fe 17: El Capitan and The Super Chief):
@@ -3615,7 +3637,7 @@ function addSeveralDialog() {
     const nm = x => String(x || "").toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
     const nameOk = (k, x) => !k.name || !(x.trainName || "").trim() || hasName(x, k.name);
     for (const k of toks) {
-      if (k.cont) k.prev = [...items].reverse().find(x => !x.cont) || null;
+      if (k.cont) k.prev = k.chain ? items[items.length - 1] || null : [...items].reverse().find(x => !x.cont) || null;
       if (k.ph) { items.push({ ...k, kind: "ph" }); continue; }
       const key = k.rr + " " + k.no + (k.name ? " " + nm(k.name) : "");
       if (k.name && seen.has(key)) continue;
@@ -3791,7 +3813,8 @@ function addSeveralStep2(items) {
       const [a, b] = x.cont === "<" ? [me, pid] : [pid, me], wa = edit(a), wb = edit(b), kind = x.conn ? { kind: "conn" } : {};
       const ref = w => w.placeholder && !w.trainNo ? { rr: trRR(w), phId: w.id, trainNo: "" } : { rr: trRR(w), trainId: w.id, trainNo: w.trainNo || "" };
       if (!(wa.throughTo ||= []).some(l => l.trainId === b || l.phId === b)) wa.throughTo.push({ ...ref(wb), ...kind });
-      if (!(wb.throughFrom ||= []).some(l => l.trainId === a || l.phId === a)) wb.throughFrom.push({ ...ref(wa), ...kind }); }
+      if (!(wb.throughFrom ||= []).some(l => l.trainId === a || l.phId === a)) wb.throughFrom.push({ ...ref(wa), ...kind });
+      if (x.chain && edit(me).tables?.[T]) edit(me).tables[T].col = edit(pid).tables?.[T]?.col || pid; }   // "401-67": printed in the same column
     // a train already on this table (added earlier as a number only) gets its times filled in too, unless it's being added again as a second appearance
     if (withStops && !dupKind) for (const id of hereIds()) if (!useIds.includes(id)) useIds.push(id);
     for (const [i, x] of dupHere.entries()) { if (!isOn(x)) continue; const legs = stubFor.get("h" + i) || []; if (!legs.length) continue; const tgt = hereOf(x); if (!tgt) continue; fold(tgt.id, legs); useIds.push(tgt.id); }
