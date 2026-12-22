@@ -883,7 +883,7 @@ function showSave() {
   el.textContent = S.dirty.size || S.saving.size ? "Saving…" : "All changes saved";
 }
 // reference-mark symbols that are hard to type: click one to put it where the cursor is
-const SYMBOLS = ["♮", "†", "‡", "§", "¶", "*", "#", "■", "□", "⊡", "◆", "●", "🌙", "▲", "★", "Ψ", "√"];
+const SYMBOLS = ["♮", "†", "‡", "§", "¶", "*", "#", "■", "□", "⊡", "◆", "●", "🌙", "▲", "★", "Ψ", "ᛦ", "√", "○", "⊙", "▼", "◇"];   // ᛦ: the upside-down trident (NH Table 5, "Runs Wednesday, January 1 only")
 // draw the crescent mark solid: wrap it in text, and flag inputs that hold it
 const MOON = "\u{1F319}";
 const moonText = root => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.nodeValue.includes(MOON) && !n.parentElement?.closest(".moon,script,style,textarea,option") ? 1 : 2 }); const ns = []; while (w.nextNode()) ns.push(w.currentNode);
@@ -3573,8 +3573,8 @@ document.addEventListener("change", e => { const c = e.target.closest?.("[data-p
 function addSeveralDialog() {
   const t = curTable(); if (!t) return;
   dialog(`<h2>Add trains</h2>
-    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (173 runs on into it)"></textarea></label>
-    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Match each placeholder to the real train once you've entered that railroad.</p>
+    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)"></textarea></label>
+    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Match each placeholder to the real train once you've entered that railroad.</p>
     <details style="margin-top:6px"><summary class="small">Pick numbers from another table</summary>
       <select id="dNosFrom" style="margin-top:6px"><option value="">Choose a table…</option>${S.tables.filter(x => x.id !== t.id && trainsInTableOf(x.id).length).map(x => `<option value="${esc(x.id)}">${esc(tableName(x))} · ${trainsInTableOf(x.id).length} trains</option>`).join("")}</select>
       <div id="dNosPick" class="pick-list" style="margin-top:6px"></div>
@@ -3587,7 +3587,7 @@ function addSeveralDialog() {
     const rrOf = c => S.railroads.find(r => r.abbrev.toLowerCase() === String(c).toLowerCase())?.abbrev;
     const toks = raw.split(/[\n,;]+/).flatMap(p0 => { let part0 = p0.trim(), tail = null;
       const q = part0.match(/^([A-Za-z][A-Za-z&.\-]*)\s*\?$/); if (q && rrOf(q[1])) return [{ rr: rrOf(q[1]), no: "?", ph: true }];
-      const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*\??$/); if (cm && rrOf(cm[3])) { part0 = cm[1]; tail = { rr: rrOf(cm[3]), no: "?", ph: true, cont: cm[2] }; }
+      const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*(\?|[0-9][0-9A-Za-z\-]*)?(?:\s+(conn|c))?$/i); if (cm && rrOf(cm[3])) { part0 = cm[1]; const known = cm[4] && cm[4] !== "?"; tail = { rr: rrOf(cm[3]), no: known ? cm[4] : "?", ph: !known, cont: cm[2], conn: !!cm[5] }; }
       return [...parseTok(part0), ...(tail ? [tail] : [])]; });
     function parseTok(part0) { const [part, ...nm] = part0.trim().split(/\s*:\s+|\s+[-–—]\s+/); const name = nm.join(" - ").trim(); const withName = x => name ? { ...x, name } : x;
       const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; return part.trim().split(/\s+/).filter(Boolean).map(no => withName({ rr: t.rr, no })); }
@@ -3598,7 +3598,8 @@ function addSeveralDialog() {
     const nm = x => String(x || "").toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
     const nameOk = (k, x) => !k.name || !(x.trainName || "").trim() || hasName(x, k.name);
     for (const k of toks) {
-      if (k.ph) { const prev = k.cont ? [...items].reverse().find(x => !x.ph) : null; items.push({ ...k, kind: "ph", prev }); continue; }
+      if (k.cont) k.prev = [...items].reverse().find(x => !x.cont) || null;
+      if (k.ph) { items.push({ ...k, kind: "ph" }); continue; }
       const key = k.rr + " " + k.no + (k.name ? " " + nm(k.name) : "");
       if (k.name && seen.has(key)) continue;
       // typed again ("17 - El Capitan, 17 - The Super Chief", or "17, 17"): a second column for it on this table
@@ -3698,7 +3699,8 @@ function addSeveralStep2(items) {
   const numOpts = [...add.map((x, i) => ({ v: "a" + i, label: `${x.rr} ${x.no}`, ph: x.ph })).filter(o => !o.ph), ...dupHere.map((x, i) => ({ v: "h" + i, label: `${x.rr} ${x.no} (on this table)` }))];
   const anyExisting = exist.length > 0 || dupHere.length > 0;
   const short = x => Object.keys(x.tables || {}).map(k => tableById(k)).filter(Boolean).map(tb => `${tb.rr} ${tb.tableNo || "?"}`).join(", ") || "no table";
-  const status = x => x.kind === "ph" ? `<span class="muted">no number printed: a placeholder column${x.prev ? `, ${x.cont === "<" ? "running into" : "running on from"} ${esc(x.prev.rr + " " + x.prev.no)} (through cars)` : ""}; match it to the real train later</span>` : x.kind === "again" ? `<span class="muted">again: a second column</span>` : x.kind === "new" ? `<span class="muted">new</span>` : x.kind === "here" ? `<span class="muted">already on this table</span>` : `<span style="color:var(--accent);font-weight:600">entered: ${esc(x.ex.length === 1 ? "Table " + short(x.ex[0]) : x.ex.length + " records")}</span>`;
+  const linkNote = x => x.cont && x.prev ? ` <span class="muted">· ${x.conn ? "connection" : "through cars"} ${x.cont === "<" ? "into" : "from"} ${esc(x.prev.rr + " " + x.prev.no)}</span>` : "";
+  const status = x => (x.kind !== "ph" ? (y => y + linkNote(x)) : (y => y))(x.kind === "ph" ? `<span class="muted">no number printed: a placeholder column${x.prev ? `, ${x.conn ? (x.cont === "<" ? "connecting into" : "connecting from") : (x.cont === "<" ? "running into" : "running on from")} ${esc(x.prev.rr + " " + x.prev.no)} (${x.conn ? "a connection: passengers change" : "through cars"})` : ""}; match it to the real train later</span>` : x.kind === "again" ? `<span class="muted">again: a second column</span>` : x.kind === "new" ? `<span class="muted">new</span>` : x.kind === "here" ? `<span class="muted">already on this table</span>` : `<span style="color:var(--accent);font-weight:600">entered: ${esc(x.ex.length === 1 ? "Table " + short(x.ex[0]) : x.ex.length + " records")}</span>`);
   dialog(`<h2>Add trains</h2>
     <div class="pick-list" style="margin-bottom:8px;max-height:170px">${items.map((x, i) => `<label class="pick-row" style="grid-template-columns:26px auto 1fr;padding:3px 8px"><input type="checkbox" data-sevnum="${i}" checked><b style="white-space:nowrap">${esc(x.rr + " " + x.no)}${x.name ? ` <span style="font-weight:400">${esc(x.name)}</span>` : ""}</b><span class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${status(x)}</span></label>`).join("")}</div>
     ${again.length ? `<label class="row small" style="gap:6px;margin:4px 0;align-items:center">${esc([...new Set(again.map(x => x.no))].join(", "))} ${new Set(again.map(x => x.no)).size > 1 ? "are" : "is"} typed twice: <select id="dSevTwin" style="width:auto"><option value="one">one train in two columns (the second repeats the first's times, under its own name)</option><option value="two">two different trains</option></select></label>` : ""}
@@ -3743,12 +3745,9 @@ function addSeveralStep2(items) {
     for (const [i, x] of add.entries()) {
       if (!isOn(x)) continue;
       if (x.kind === "ph") {
-        const prevId = x.prev && isOn(x.prev) ? (x.prev.resolved || (x.prev.kind === "here" ? hereOf(x.prev)?.id : null)) : null, pv = prevId ? trainDoc(prevId) : null;
-        const id = makePlaceholder(x.rr, pv ? `${x.cont === "<" ? "Runs into" : "Runs on from"} ${trRR(pv)} ${pv.trainNo || ""} on ${tableName(t)}` : `No number printed on ${tableName(t)}`, T);
+        const pv = x.prev && trainDoc(idOfItem(x.prev) || "");
+        const id = makePlaceholder(x.rr, pv ? `${x.conn ? (x.cont === "<" ? "Connects into" : "Connection from") : (x.cont === "<" ? "Runs into" : "Runs on from")} ${trRR(pv)} ${pv.trainNo || ""} on ${tableName(t)}` : `No number printed on ${tableName(t)}`, T);
         edit(id).tables[T].order = ord++; newIds.push(id); x.resolved = id;
-        if (pv) { const [a, b] = x.cont === "<" ? [id, prevId] : [prevId, id], wa = edit(a), wb = edit(b);
-          (wa.throughTo ||= []).push(a === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "" } : { rr: x.rr, phId: id, trainNo: "" });
-          (wb.throughFrom ||= []).push(b === id ? { rr: trRR(pv), trainId: prevId, trainNo: pv.trainNo || "" } : { rr: x.rr, phId: id, trainNo: "" }); }
         continue;
       }
       const ei = exist.indexOf(x), exId = ei >= 0 ? exIds[ei] : null, legs = stubFor.get("a" + i) || [];
@@ -3758,10 +3757,10 @@ function addSeveralStep2(items) {
         if (($("dSevTwin")?.value || "one") === "one") {
           // a repeat column of the first, headed with its own name; the train takes both names and shows the first one in its own column here
           const f = edit(firstId), [id] = makeTrains([x.no]); const w = S.work.get(id);
-          Object.assign(w, { rr: x.rr, copyOf: firstId, setupOf: firstId, stops: [], trainName: x.name || f.trainName || "", frequency: f.frequency || "Daily" }); w.tables[T].order = ord++; newIds.push(id); x.done = id;
+          Object.assign(w, { rr: x.rr, copyOf: firstId, setupOf: firstId, stops: [], trainName: x.name || f.trainName || "", frequency: f.frequency || "Daily" }); w.tables[T].order = ord++; newIds.push(id); x.done = id; x.resolved = firstId;
           if (x.name && !hasName(f, x.name)) { const ns = [...(f.names || []).map(n => n.name), f.trainName, x.name].map(n => (n || "").trim()).filter(Boolean).flatMap(n => n.split(/\s+\/\s+/)); f.names = [...new Map(ns.map(n => [nameKey(n), n])).values()].map(name => ({ name })); syncNames(f); }
           if (x.first.name && f.tables[T]) f.tables[T].shownName = x.first.name;
-        } else { const [id] = makeTrains([x.no]); const w = S.work.get(id); w.rr = x.rr; w.tables[T].order = ord++; newIds.push(id); if (x.name) { w.trainName = x.name; x.done = id; } markDifferent(id, firstId); }
+        } else { const [id] = makeTrains([x.no]); const w = S.work.get(id); w.rr = x.rr; w.tables[T].order = ord++; newIds.push(id); x.resolved = id; if (x.name) { w.trainName = x.name; x.done = id; } markDifferent(id, firstId); }
         continue;
       }
       if (exId) { const w = edit(exId); w.tables[T] = { order: ord++, status: "created" }; useIds.push(exId); if (legs.length) fold(exId, legs); x.resolved = exId; }
@@ -3770,6 +3769,12 @@ function addSeveralStep2(items) {
         // a different train with the same number (named differently): give it its name now and mark the two as different trains
         if (x.name) { w.trainName = x.name; x.done = id; for (const o of x.others || []) if (!hasName(trainDoc(o) || {}, x.name)) markDifferent(id, o); } }
     }
+    // "173 > PC", "168 < PC 30 conn": the train runs on into (or comes off) the next one, through cars or a connection; links on both
+    for (const x of add) { if (!x.cont || !x.prev || !isOn(x) || !isOn(x.prev)) continue; const me = idOfItem(x), pid = idOfItem(x.prev); if (!me || !pid || me === pid) continue;
+      const [a, b] = x.cont === "<" ? [me, pid] : [pid, me], wa = edit(a), wb = edit(b), kind = x.conn ? { kind: "conn" } : {};
+      const ref = w => w.placeholder && !w.trainNo ? { rr: trRR(w), phId: w.id, trainNo: "" } : { rr: trRR(w), trainId: w.id, trainNo: w.trainNo || "" };
+      if (!(wa.throughTo ||= []).some(l => l.trainId === b || l.phId === b)) wa.throughTo.push({ ...ref(wb), ...kind });
+      if (!(wb.throughFrom ||= []).some(l => l.trainId === a || l.phId === a)) wb.throughFrom.push({ ...ref(wa), ...kind }); }
     // a train already on this table (added earlier as a number only) gets its times filled in too, unless it's being added again as a second appearance
     if (withStops && !dupKind) for (const id of hereIds()) if (!useIds.includes(id)) useIds.push(id);
     for (const [i, x] of dupHere.entries()) { if (!isOn(x)) continue; const legs = stubFor.get("h" + i) || []; if (!legs.length) continue; const tgt = hereOf(x); if (!tgt) continue; fold(tgt.id, legs); useIds.push(tgt.id); }
@@ -3789,6 +3794,7 @@ function addSeveralStep2(items) {
   const stubIds = () => [...document.querySelectorAll("[data-stubno]")].filter(x => x.value).map(x => x.dataset.stubno);
   const hereOf = x => { const c = trainsInTable().filter(o => trRR(o) === x.rr && o.trainNo === x.no && !o.setupOf && !o.copyOf); return (x.name && c.find(o => hasName(o, x.name))) || c.find(o => !x.name || !(o.trainName || "").trim()) || c[0]; };
   const hereIds = () => dupHere.filter(isOn).map(x => hereOf(x)?.id).filter(Boolean);
+  function idOfItem(x) { return x.resolved || (x.kind === "here" ? hereOf(x)?.id : null); }
   const below = sid => `<span style="display:flex;gap:4px"><button type="button" class="ghost small-btn" data-below="1" data-sid="${esc(sid)}" title="Tick this station and every station below it">Tick ↓</button><button type="button" class="ghost small-btn" data-below="0" data-sid="${esc(sid)}" title="Clear this station and every station below it">Clear ↓</button></span>`;
   const box = $("dSevSt");
   const count = () => { const n = box.querySelectorAll("[data-stpick]:checked").length, all = box.querySelectorAll("[data-stpick]").length; $("dSevCount").textContent = all ? `${n} of ${all} ticked` : ""; };
