@@ -4207,17 +4207,21 @@ function mergedStations(ids, T = S.tableId) {
   return out.map(sid => info.get(sid)).filter(e => e.trains.size);
 }
 // put new station rows into a table in the order of `order` (station ids), each after the station before it that's already there
-function insertRowsInOrder(order, add) {
+// half: put the rows in that half of the table (panels split by "new panel" section lines), starting the half if the table hasn't got it yet
+function insertRowsInOrder(order, add, half, label) {
   let n = 0;
   mutateTable(tb => {
     tb.rows = tb.rows || [];
-    const lastIdx = sid => { let k = -1; tb.rows.forEach((r, i) => { if (!r.divider && r.stationId === sid) k = i; }); return k; };
-    const firstIdx = sid => tb.rows.findIndex(r => !r.divider && r.stationId === sid);
+    const bounds = () => { const b = []; let s0 = 0; tb.rows.forEach((r, i) => { if (r.divider && r.panel && tb.rows.slice(s0, i).some(x => !x.divider)) { b.push([s0, i]); s0 = i; } }); b.push([s0, tb.rows.length]); return b; };
+    if (half != null && half > 0) while (bounds().length <= half) { if (!tb.rows.some(r => !r.divider)) break; tb.rows.push({ rid: uid(), divider: true, panel: true, ...(label ? { label } : {}) }); }
+    const rng = () => { if (half == null) return [0, tb.rows.length]; const b = bounds(); return b[Math.min(half, b.length - 1)]; };
+    const lastIdx = sid => { const [a, z] = rng(); let k = -1; for (let i = a; i < z; i++) { const r = tb.rows[i]; if (!r.divider && r.stationId === sid) k = i; } return k; };
+    const firstIdx = sid => { const [a, z] = rng(); for (let i = a; i < z; i++) { const r = tb.rows[i]; if (!r.divider && r.stationId === sid) return i; } return -1; };
     order.forEach((sid, k) => {
       if (!add.has(sid) || firstIdx(sid) >= 0) return;
       let at = -1; for (let j = k - 1; j >= 0 && at < 0; j--) { const i = lastIdx(order[j]); if (i >= 0) at = i + 1; }
       if (at < 0) { for (let j = k + 1; j < order.length && at < 0; j++) { const i = firstIdx(order[j]); if (i >= 0) at = i; } }
-      if (at < 0) at = tb.rows.length;
+      if (at < 0) at = rng()[1];
       tb.rows.splice(at, 0, { rid: uid(), stationId: sid }); n++;
     });
   });
@@ -4318,7 +4322,19 @@ function addSeveralStep2(items) {
     for (const [i, x] of dupHere.entries()) { if (!isOn(x)) continue; const legs = stubFor.get("h" + i) || []; if (!legs.length) continue; const tgt = hereOf(x); if (!tgt) continue; fold(tgt.id, legs); useIds.push(tgt.id); }
     let rowsAdded = 0, filled = 0;
     const secById = new Map(); if ([...add, ...dupHere].some(x => x.sec)) for (const x of [...add, ...dupHere]) { const id = idOfItem(x) || (x.kind === "here" ? hereOf(x)?.id : null); if (id && x.sec != null) secById.set(id, x.sec); }
-    if (withStops && useIds.length) { rowsAdded = insertRowsInOrder(order, P); for (const id of useIds) filled += fillFromRows(id, P, secById.get(id)).added; }
+    if (withStops && useIds.length) {
+      if (secById.size) {   // a table written in halves ("----"): each half's station rows come from its own trains, in their order (the second half is started if needed)
+        for (const k of [...new Set(useIds.map(id => secById.get(id) || 0))].sort((a, b) => a - b)) {
+          const idsK = useIds.filter(id => (secById.get(id) || 0) === k); let ord = mergedStations(idsK).map(e => e.sid);
+          // in the trains' own direction (the list can come out in the other half's order): turn it round if most trains run the other way
+          const runOf = id => { const w = trainDoc(id); return w ? Core.mergeStops(groupsFor(w), tzOffFn()).stops.filter(x => x.stationId).map(x => x.stationId) : []; };
+          let vote = 0; for (const id of idsK) { const r = runOf(id).filter(sid => ord.includes(sid)); if (r.length > 1) vote += ord.indexOf(r[0]) < ord.indexOf(r[r.length - 1]) ? 1 : -1; }
+          if (vote < 0) ord = ord.reverse();
+          rowsAdded += insertRowsInOrder(ord, P, k, ord.length ? `${stName(ord[0])} to ${stName(ord[ord.length - 1])}` : "");
+        }
+      } else rowsAdded = insertRowsInOrder(order, P);
+      for (const id of useIds) filled += fillFromRows(id, P, secById.get(id)).added;
+    }
     // names typed with the numbers ("17 - The Missouri River Eagle") fill in trains that don't have one yet
     for (const x of items) { if (!x.name || !isOn(x) || x.done) continue; const tr = trainsInTable().find(tr => trRR(tr) === x.rr && tr.trainNo === x.no && !(tr.trainName || "").trim()); if (tr) edit(tr.id).trainName = x.name; }
     const nAdd = useIds.length + newIds.length; if (!nAdd) { notice("Nothing added."); render(); return; }
