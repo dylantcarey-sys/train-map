@@ -3168,7 +3168,7 @@ function renderGrid(el, t) {
         <td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>
         ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}"></td>`; }).join("")}
         <td></td></tr>`)).join("")}
-        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
+        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
       </tbody>
     </table></div>
     ${symbolBar()}
@@ -3195,6 +3195,23 @@ function renderGrid(el, t) {
   if ($("btnGridColumns")) $("btnGridColumns").onclick = () => columnDialog((trainsInTable().find(x => x.id === S.trainId) || trs[0]).id, true);
   wireGridEquipment(el, trs);
   $("btnAddExGrid").onclick = addSeveralDialog;
+  // the other direction as a second half of the table (Dylan, Dec 21; NH Table 7): the last section's stations again, bottom to top, after a new-panel line
+  if ($("btnRevRows")) $("btnRevRows").onclick = () => {
+    const t0 = tableById(S.tableId), rs = t0.rows || [];
+    let start = 0; rs.forEach((r, i) => { if (r.divider && r.panel) start = i + 1; });
+    const part = rs.slice(start).filter(r => !r.divider);
+    const ends = part.length ? `${S.stById.get(part[part.length - 1].stationId)?.name || ""} to ${S.stById.get(part[0].stationId)?.name || ""}` : "";
+    dialog(`<h2>Same stations, reversed</h2><p class="small muted">Adds a section line that starts a new panel, then the ${part.length} station rows ${start ? "of the last panel" : "of this table"} again in reverse order, for the other direction printed as its own half of the table. Miles aren't copied.</p>
+      <label class="f"><span>Heading for the new half (optional)</span><input id="dRevLab" value="${esc(ends)}" autocomplete="off"></label>`, "Add", () => {
+      const lab = $("dRevLab").value.trim();
+      mutateTable(tb => {
+        tb.rows.push({ rid: uid(), divider: true, panel: true, ...(lab ? { label: lab } : {}) });
+        const seg = rs.slice(start); while (seg.length && seg[seg.length - 1].divider) seg.pop();   // section lines inside the half come along, reversed too
+        for (const r of [...seg].reverse()) tb.rows.push(r.divider ? { rid: uid(), divider: true } : { rid: uid(), stationId: r.stationId, ...(r.tz ? { tz: r.tz } : {}) });
+      });
+      renderEntry();
+    });
+  };
   if ($("chkColNums")) $("chkColNums").onchange = e => { LS.set("gridColNums", e.target.checked); renderEntry(); };
   // typed column numbers wait for "Apply"; each typed train goes to its number, the rest keep their order around them
   const colUi = () => { const n = S.colPending.size; const a = $("btnApplyCol"), b = $("btnResetCol"), h = $("colHint"); if (a) a.disabled = !n; if (b) b.disabled = !n; if (h) h.textContent = n ? `${n} column${n > 1 ? "s" : ""} to move` : "Type new column numbers above the train numbers, then apply them together."; };
