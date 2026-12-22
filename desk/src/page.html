@@ -3630,7 +3630,8 @@ function addSeveralDialog() {
       const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*(\?|[0-9][0-9A-Za-z\-]*)?(?:\s+(conn|c))?$/i); if (cm && rrOf(cm[3])) { part0 = cm[1]; const known = cm[4] && cm[4] !== "?"; tail = { rr: rrOf(cm[3]), no: known ? cm[4] : "?", ph: !known, cont: cm[2], conn: !!cm[5] }; }
       return [...parseTok(part0), ...(tail ? [tail] : [])]; }
     function parseTok(part0) { const [part, ...nm] = part0.trim().split(/\s*:\s+|\s+[-–—]\s+/); const name = nm.join(" - ").trim(); const withName = x => name ? { ...x, name } : x;
-      const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; // "401-67", "523-521-27": trains printed together in one column (each runs on into the next; through cars, or add "conn"), unless a train has that number
+      const oneRR = () => { const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); return m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase()) ? [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })] : null; };   // "PC 428": another road's train (after chains, so "PC 405-77" is two trains)
+      // "401-67", "523-521-27": trains printed together in one column (each runs on into the next; through cars, or add "conn"), unless a train has that number
       let p1 = part.trim(), chainConn = false; const cm2 = p1.match(/^(.*\d[A-Za-z]?)\s+(conn|c)$/i); if (cm2 && /\d-\d/.test(cm2[1])) { p1 = cm2[1]; chainConn = true; }
       const known = no => all0.some(x => x.trainNo === no && !x._deleted);
       // "401-67": a connection (change trains); "401>67": through cars (Dylan, Dec 21). Mixed chains work too ("523-521>27"),
@@ -3645,6 +3646,7 @@ function addSeveralDialog() {
           }
           if (out.length) return out;
         } }
+      { const one = oneRR(); if (one && !(/[->]/.test(one[0].no) && !all0.some(x => x.trainNo === one[0].no && trRR(x) === one[0].rr))) return one; }
       p1 = p1.replace(/\s*>\s*/g, ">");
       return p1.split(/\s+/).filter(Boolean).flatMap(no => {
         if (!/^\d+[A-Za-z]?(?:[->]\d+[A-Za-z]?)+$/.test(no) || (!no.includes(">") && known(no))) return [withName({ rr: t.rr, no })];
@@ -3839,7 +3841,7 @@ function addSeveralStep2(items) {
       const ref = w => w.placeholder && !w.trainNo ? { rr: trRR(w), phId: w.id, trainNo: "" } : { rr: trRR(w), trainId: w.id, trainNo: w.trainNo || "" };
       if (!(wa.throughTo ||= []).some(l => l.trainId === b || l.phId === b)) wa.throughTo.push({ ...ref(wb), ...kind });
       if (!(wb.throughFrom ||= []).some(l => l.trainId === a || l.phId === a)) wb.throughFrom.push({ ...ref(wa), ...kind });
-      if (x.chain && edit(me).tables?.[T]) edit(me).tables[T].col = edit(pid).tables?.[T]?.col || pid; }   // "401-67": printed in the same column
+      if (x.chain) { const colOwn = x.kind === "again" && x.done ? x.done : me, pc = x.prev.kind === "again" && x.prev.done ? x.prev.done : pid; if (edit(colOwn).tables?.[T]) edit(colOwn).tables[T].col = edit(pc).tables?.[T]?.col || pc; } }   // "401-67": printed in the same column
     // a train already on this table (added earlier as a number only) gets its times filled in too, unless it's being added again as a second appearance
     if (withStops && !dupKind) for (const id of hereIds()) if (!useIds.includes(id)) useIds.push(id);
     for (const [i, x] of dupHere.entries()) { if (!isOn(x)) continue; const legs = stubFor.get("h" + i) || []; if (!legs.length) continue; const tgt = hereOf(x); if (!tgt) continue; fold(tgt.id, legs); useIds.push(tgt.id); }
