@@ -2299,16 +2299,17 @@ function freqChange(sel, set, after) {
 // grid: give a train already entered elsewhere its times at this table's existing rows (stations it has on other tables)
 // the half of a table (panels split by section lines marked "new panel") whose station order best fits a train's run: most of its stations in the same order;
 // one where the train already has stops wins. A table in one piece is returned whole.
-function panelFor(t, seq, rids = []) {
+function panelFor(t, seq, rids = [], half) {
   const rows = t.rows || [], panels = [[]];
   rows.forEach(r => { if (r.divider && r.panel && panels[panels.length - 1].some(x => !x.divider)) panels.push([]); panels[panels.length - 1].push(r); });
   if (panels.length < 2) return rows;
+  if (half != null && panels[half]) return panels[half];   // chosen in Add trains with a "----" line
   const have = panels.find(p => rids.some(id => p.some(r => r.rid === id))); if (have) return have;
   const fit = p => { const pos = seq.map(sid => p.findIndex(r => r.stationId === sid)).filter(i => i >= 0); const tails = []; for (const x of pos) { let lo = 0, hi = tails.length; while (lo < hi) { const m = (lo + hi) >> 1; if (tails[m] < x) lo = m + 1; else hi = m; } tails[lo] = x; } return tails.length; };
   let best = panels[0], bs = -1; for (const p of panels) { const f = fit(p); if (f > bs) { best = p; bs = f; } }
   return best;
 }
-function fillFromRows(id, only) {
+function fillFromRows(id, only, half) {
   const T = S.tableId, t = curTable(); const w = edit(id);
   const srcKeys = Object.keys(w.tables || {}).filter(k => k !== T);
   if (!srcKeys.length || !t) return { added: 0, missing: 0 };
@@ -2316,7 +2317,7 @@ function fillFromRows(id, only) {
   const here = tStops(w), haveRid = new Set(here.map(s => s.rid).filter(Boolean)), haveSt = new Set(here.map(s => s.stationId));
   const usedSrc = new Set(); let added = [];
   // a table printed in two halves (NH Table 7: New York–Boston, then Boston–New York; Dylan, Dec 21): fill the half the train runs through in its own order
-  const rows = panelFor(t, src.map(s => s.stationId), here.map(s => s.rid));
+  const rows = panelFor(t, src.map(s => s.stationId), here.map(s => s.rid), half);
   const nRows = new Map(); for (const r of rows) if (r.stationId) nRows.set(r.stationId, (nRows.get(r.stationId) || 0) + 1);
   const split = new Map();   // a station printed on an arrival row and a departure row gets its arrival on the first and departure on the second
   for (const r of rows) {
@@ -3609,7 +3610,7 @@ function addSeveralDialog() {
   const t = curTable(); if (!t) return;
   dialog(`<h2>Add trains</h2>
     <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)&#10;trains sharing a column: 401-67 (connection)   ·   401>67 (through cars)"></textarea></label>
-    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Trains printed together in one column: <b>401-67</b> for a connection, <b>401&gt;67</b> for through cars. Match each placeholder to the real train once you've entered that railroad.</p>
+    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Trains printed together in one column: <b>401-67</b> for a connection, <b>401&gt;67</b> for through cars (any of them can be another railroad's: <b>52-PC 428</b>). A line of dashes (<b>----</b>) starts the table's next half: the trains after it take their times there. Match each placeholder to the real train once you've entered that railroad.</p>
     <details style="margin-top:6px"><summary class="small">Pick numbers from another table</summary>
       <select id="dNosFrom" style="margin-top:6px"><option value="">Choose a table…</option>${S.tables.filter(x => x.id !== t.id && trainsInTableOf(x.id).length).map(x => `<option value="${esc(x.id)}">${esc(tableName(x))} · ${trainsInTableOf(x.id).length} trains</option>`).join("")}</select>
       <div id="dNosPick" class="pick-list" style="margin-top:6px"></div>
@@ -3621,15 +3622,29 @@ function addSeveralDialog() {
     // "173 > PC" is No. 173 running on into one (through cars), "175 < PC" No. 175 coming off one
     const rrOf = c => S.railroads.find(r => r.abbrev.toLowerCase() === String(c).toLowerCase())?.abbrev;
     const all0 = [...new Set([...S.trains.keys(), ...S.work.keys()])].map(trainDoc).filter(Boolean);
-    const toks = raw.split(/[\n,;]+/).flatMap(p0 => { let part0 = p0.trim(), tail = null;
+    // a line of dashes ("----") starts the next half of the table: the trains after it take their times there (Dylan, Dec 22)
+    let sec = 0;
+    const toks = raw.split(/[\n,;]+/).flatMap(p0 => { if (/^\s*[-–—_]{3,}\s*$/.test(p0)) { sec++; return []; } return tokOf(p0).map(k => ({ ...k, sec })); });
+    function tokOf(p0) { let part0 = p0.trim(), tail = null; if (!part0) return [];
       const q = part0.match(/^([A-Za-z][A-Za-z&.\-]*)\s*\?$/); if (q && rrOf(q[1])) return [{ rr: rrOf(q[1]), no: "?", ph: true }];
       const cm = part0.match(/^(.+?)\s*([<>])\s*([A-Za-z][A-Za-z&.\-]*)\s*(\?|[0-9][0-9A-Za-z\-]*)?(?:\s+(conn|c))?$/i); if (cm && rrOf(cm[3])) { part0 = cm[1]; const known = cm[4] && cm[4] !== "?"; tail = { rr: rrOf(cm[3]), no: known ? cm[4] : "?", ph: !known, cont: cm[2], conn: !!cm[5] }; }
-      return [...parseTok(part0), ...(tail ? [tail] : [])]; });
+      return [...parseTok(part0), ...(tail ? [tail] : [])]; }
     function parseTok(part0) { const [part, ...nm] = part0.trim().split(/\s*:\s+|\s+[-–—]\s+/); const name = nm.join(" - ").trim(); const withName = x => name ? { ...x, name } : x;
       const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; // "401-67", "523-521-27": trains printed together in one column (each runs on into the next; through cars, or add "conn"), unless a train has that number
       let p1 = part.trim(), chainConn = false; const cm2 = p1.match(/^(.*\d[A-Za-z]?)\s+(conn|c)$/i); if (cm2 && /\d-\d/.test(cm2[1])) { p1 = cm2[1]; chainConn = true; }
       const known = no => all0.some(x => x.trainNo === no && !x._deleted);
-      // "401-67": a connection (change trains); "401>67": through cars (Dylan, Dec 21). Mixed chains work too ("523-521>27").
+      // "401-67": a connection (change trains); "401>67": through cars (Dylan, Dec 21). Mixed chains work too ("523-521>27"),
+      // and any train in a chain can be another railroad's: "354-414-PC 428"
+      { const PIECE = "(?:[A-Za-z][A-Za-z&.]*\\s*)?\\d+[A-Za-z]?", ch = p1.match(new RegExp(`^${PIECE}(?:\\s*[->]\\s*${PIECE})+$`));
+        if (ch && /[A-Za-z]{2}|[A-Za-z]\s*\d/.test(p1) && (p1.includes(">") || !known(p1))) {
+          const parts = p1.split(/\s*([->])\s*(?=[A-Za-z]|\d)/), out = [];
+          for (let j = 0; j < parts.length; j += 2) {
+            const m = parts[j].match(/^([A-Za-z][A-Za-z&.]*)?\s*(\d+[A-Za-z]?)$/); if (!m) { out.length = 0; break; }
+            const rr = m[1] ? rrOf(m[1]) : t.rr; if (!rr) { out.length = 0; break; }
+            out.push(j ? { rr, no: m[2], cont: ">", chain: true, conn: parts[j - 1] === "-" || chainConn } : withName({ rr, no: m[2] }));
+          }
+          if (out.length) return out;
+        } }
       p1 = p1.replace(/\s*>\s*/g, ">");
       return p1.split(/\s+/).filter(Boolean).flatMap(no => {
         if (!/^\d+[A-Za-z]?(?:[->]\d+[A-Za-z]?)+$/.test(no) || (!no.includes(">") && known(no))) return [withName({ rr: t.rr, no })];
@@ -3825,7 +3840,8 @@ function addSeveralStep2(items) {
     if (withStops && !dupKind) for (const id of hereIds()) if (!useIds.includes(id)) useIds.push(id);
     for (const [i, x] of dupHere.entries()) { if (!isOn(x)) continue; const legs = stubFor.get("h" + i) || []; if (!legs.length) continue; const tgt = hereOf(x); if (!tgt) continue; fold(tgt.id, legs); useIds.push(tgt.id); }
     let rowsAdded = 0, filled = 0;
-    if (withStops && useIds.length) { rowsAdded = insertRowsInOrder(order, P); for (const id of useIds) filled += fillFromRows(id, P).added; }
+    const secById = new Map(); if ([...add, ...dupHere].some(x => x.sec)) for (const x of [...add, ...dupHere]) { const id = idOfItem(x) || (x.kind === "here" ? hereOf(x)?.id : null); if (id && x.sec != null) secById.set(id, x.sec); }
+    if (withStops && useIds.length) { rowsAdded = insertRowsInOrder(order, P); for (const id of useIds) filled += fillFromRows(id, P, secById.get(id)).added; }
     // names typed with the numbers ("17 - The Missouri River Eagle") fill in trains that don't have one yet
     for (const x of items) { if (!x.name || !isOn(x) || x.done) continue; const tr = trainsInTable().find(tr => trRR(tr) === x.rr && tr.trainNo === x.no && !(tr.trainName || "").trim()); if (tr) edit(tr.id).trainName = x.name; }
     const nAdd = useIds.length + newIds.length; if (!nAdd) { notice("Nothing added."); render(); return; }
@@ -3867,7 +3883,9 @@ function addSeveralStep2(items) {
     shared = sharedRange(list); $("dSevShared").hidden = !shared;
     if (shared) $("dSevShared").textContent = `Only the shared stretch (${stName(list[shared[0]].sid)} – ${stName(list[shared[1]].sid)})`;
     // first time round, several trains with a stretch in common start with just that stretch ticked
-    if (firstDraw && shared && !keep.size) { tickShared(); const c = box.querySelectorAll("[data-stpick]")[shared[0]]; if (c) box.scrollTop = Math.max(0, c.closest("label").offsetTop - box.offsetTop - 4); } firstDraw = false;
+    // a table printed in halves (trains running both ways): every station stays ticked, each train fills its own half
+    const halves = (curTable()?.rows || []).some(r => r.divider && r.panel) || items.some(x => x.sec);
+    if (firstDraw && shared && !keep.size && !halves) { tickShared(); const c = box.querySelectorAll("[data-stpick]")[shared[0]]; if (c) box.scrollTop = Math.max(0, c.closest("label").offsetTop - box.offsetTop - 4); } firstDraw = false;
     count();
   };
   $("dSevShared").onclick = tickShared;
