@@ -3608,8 +3608,8 @@ document.addEventListener("change", e => { const c = e.target.closest?.("[data-p
 function addSeveralDialog() {
   const t = curTable(); if (!t) return;
   dialog(`<h2>Add trains</h2>
-    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)"></textarea></label>
-    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Match each placeholder to the real train once you've entered that railroad.</p>
+    <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)&#10;trains sharing a column: 401-67 (connection)   ·   401>67 (through cars)"></textarea></label>
+    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Trains printed together in one column: <b>401-67</b> for a connection, <b>401&gt;67</b> for through cars. Match each placeholder to the real train once you've entered that railroad.</p>
     <details style="margin-top:6px"><summary class="small">Pick numbers from another table</summary>
       <select id="dNosFrom" style="margin-top:6px"><option value="">Choose a table…</option>${S.tables.filter(x => x.id !== t.id && trainsInTableOf(x.id).length).map(x => `<option value="${esc(x.id)}">${esc(tableName(x))} · ${trainsInTableOf(x.id).length} trains</option>`).join("")}</select>
       <div id="dNosPick" class="pick-list" style="margin-top:6px"></div>
@@ -3629,7 +3629,13 @@ function addSeveralDialog() {
       const m = part.trim().match(/^([A-Za-z][A-Za-z&.\-]*)\s+(\S+)$/); if (m && S.railroads.some(r => r.abbrev.toLowerCase() === m[1].toLowerCase())) return [withName({ rr: S.railroads.find(r => r.abbrev.toLowerCase() === m[1].toLowerCase()).abbrev, no: m[2] })]; // "401-67", "523-521-27": trains printed together in one column (each runs on into the next; through cars, or add "conn"), unless a train has that number
       let p1 = part.trim(), chainConn = false; const cm2 = p1.match(/^(.*\d[A-Za-z]?)\s+(conn|c)$/i); if (cm2 && /\d-\d/.test(cm2[1])) { p1 = cm2[1]; chainConn = true; }
       const known = no => all0.some(x => x.trainNo === no && !x._deleted);
-      return p1.split(/\s+/).filter(Boolean).flatMap(no => /^\d+[A-Za-z]?(?:-\d+[A-Za-z]?)+$/.test(no) && !known(no) ? no.split("-").map((n, j) => j ? { rr: t.rr, no: n, cont: ">", chain: true, conn: chainConn } : withName({ rr: t.rr, no: n })) : [withName({ rr: t.rr, no })]); }
+      // "401-67": a connection (change trains); "401>67": through cars (Dylan, Dec 21). Mixed chains work too ("523-521>27").
+      p1 = p1.replace(/\s*>\s*/g, ">");
+      return p1.split(/\s+/).filter(Boolean).flatMap(no => {
+        if (!/^\d+[A-Za-z]?(?:[->]\d+[A-Za-z]?)+$/.test(no) || (!no.includes(">") && known(no))) return [withName({ rr: t.rr, no })];
+        const parts = no.split(/([->])/);
+        return parts.filter((_, j) => j % 2 === 0).map((n, j) => j ? { rr: t.rr, no: n, cont: ">", chain: true, conn: parts[2 * j - 1] === "-" || chainConn } : withName({ rr: t.rr, no: n }));
+      }); }
     const here = trainsInTable(), all = [...new Set([...S.trains.keys(), ...S.work.keys()])].map(trainDoc).filter(x => x && !x._deleted);
     const seen = new Set(); const items = [];
     // one number can belong to two different trains run on the same schedule (Santa Fe 17: El Capitan and The Super Chief):
