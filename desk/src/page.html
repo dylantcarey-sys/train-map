@@ -666,7 +666,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
     if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
     if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
     const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
-window.__deskHook = () => ({ carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+window.__deskHook = () => ({ columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -2691,7 +2691,7 @@ function renderGrid(el, t) {
         <td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>
         ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}"></td>`; }).join("")}
         <td></td></tr>`)).join("")}
-        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
+        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
       </tbody>
     </table></div>
     ${symbolBar()}
@@ -2718,6 +2718,23 @@ function renderGrid(el, t) {
   if ($("btnGridColumns")) $("btnGridColumns").onclick = () => columnDialog((trainsInTable().find(x => x.id === S.trainId) || trs[0]).id, true);
   wireGridEquipment(el, trs);
   $("btnAddExGrid").onclick = addSeveralDialog;
+  // the other direction as a second half of the table (Dylan, Dec 21; NH Table 7): the last section's stations again, bottom to top, after a new-panel line
+  if ($("btnRevRows")) $("btnRevRows").onclick = () => {
+    const t0 = tableById(S.tableId), rs = t0.rows || [];
+    let start = 0; rs.forEach((r, i) => { if (r.divider && r.panel) start = i + 1; });
+    const part = rs.slice(start).filter(r => !r.divider);
+    const ends = part.length ? `${S.stById.get(part[part.length - 1].stationId)?.name || ""} to ${S.stById.get(part[0].stationId)?.name || ""}` : "";
+    dialog(`<h2>Same stations, reversed</h2><p class="small muted">Adds a section line that starts a new panel, then the ${part.length} station rows ${start ? "of the last panel" : "of this table"} again in reverse order, for the other direction printed as its own half of the table. Miles aren't copied.</p>
+      <label class="f"><span>Heading for the new half (optional)</span><input id="dRevLab" value="${esc(ends)}" autocomplete="off"></label>`, "Add", () => {
+      const lab = $("dRevLab").value.trim();
+      mutateTable(tb => {
+        tb.rows.push({ rid: uid(), divider: true, panel: true, ...(lab ? { label: lab } : {}) });
+        const seg = rs.slice(start); while (seg.length && seg[seg.length - 1].divider) seg.pop();   // section lines inside the half come along, reversed too
+        for (const r of [...seg].reverse()) tb.rows.push(r.divider ? { rid: uid(), divider: true } : { rid: uid(), stationId: r.stationId, ...(r.tz ? { tz: r.tz } : {}) });
+      });
+      renderEntry();
+    });
+  };
   if ($("chkColNums")) $("chkColNums").onchange = e => { LS.set("gridColNums", e.target.checked); renderEntry(); };
   // typed column numbers wait for "Apply"; each typed train goes to its number, the rest keep their order around them
   const colUi = () => { const n = S.colPending.size; const a = $("btnApplyCol"), b = $("btnResetCol"), h = $("colHint"); if (a) a.disabled = !n; if (b) b.disabled = !n; if (h) h.textContent = n ? `${n} column${n > 1 ? "s" : ""} to move` : "Type new column numbers above the train numbers, then apply them together."; };
@@ -5960,6 +5977,9 @@ function columnDialog(id, pick, st) {
     return `<label class="row small" style="gap:6px;margin:2px 0;flex-wrap:nowrap"><input type="checkbox" data-colmember="${esc(x.id)}" ${v === id ? "checked" : ""}> ${lab(x)}${el ? ` <span class="muted">(now in ${esc(trLabel(el))}'s column)</span>` : v === "own" ? ` <span class="muted">(always its own column)</span>` : ""}</label>`;
   }).join("");
   const headNow = st.head.has(id) ? st.head.get(id) : (tr.tables[T].colName || "");
+  // a repeat column's marks (Dylan, Dec 21): the train's own stop at a row, and the mark this column prints there
+  const origStop = rid => tr.copyOf ? (trainDoc(tr.copyOf)?.stops || []).find(s => s.tableId === T && s.rid === rid) : null;
+  const markNow = rid => { const ex = st.extra.get(id), cm = ex && ex.cm !== undefined ? ex.cm : tr.tables[T].cellMarks; return cm && rid in cm ? cm[rid] : (origStop(rid)?.mark || ""); };
   // the choices on screen go into st (called before switching trains and before saving)
   const stash = () => {
     const meNow = $("dColMe") ? $("dColMe").value : me; st.memb.set(id, meNow);
@@ -5975,12 +5995,17 @@ function columnDialog(id, pick, st) {
     if ($("dColPrinted")) {
       const pa = $("dColPrinted").value.trim(), boxes = [...document.querySelectorAll("[data-onlyrow]")], on = boxes.filter(c => c.checked).map(c => c.dataset.onlyrow);
       const was = tr.tables[T].onlyRows, same = (!was && on.length === boxes.length) || (!!was && on.length === was.length && on.every(r => was.includes(r)));
-      if (pa !== (tr.tables[T].printedAs || "") || !same) st.extra.set(id, { printed: pa, on, all: boxes.length }); else st.extra.delete(id);
+      // a repeat column's own marks (cellMarks): only where they differ from the train's own
+      let cm; const cmIn = [...document.querySelectorAll("[data-cmark]")];
+      if (cmIn.length) { cm = {}; for (const i of cmIn) { const v = i.value.trim(); if (v !== (origStop(i.dataset.cmark)?.mark || "")) cm[i.dataset.cmark] = v; } if (!Object.keys(cm).length) cm = null; }
+      const cmSame = cm === undefined || JSON.stringify(cm || {}) === JSON.stringify(tr.tables[T].cellMarks || {});
+      if (pa !== (tr.tables[T].printedAs || "") || !same || !cmSame) st.extra.set(id, { printed: pa, on, all: boxes.length, ...(cmSame ? {} : { cm }) }); else st.extra.delete(id);
     }
   };
   const doSave = () => {
     stash();
     for (const [x, o] of st.extra) if (!o.on.length) return `Tick at least one row for ${trLabel(trainDoc(x))}.`;
+    for (const [x, o] of st.extra) if (o.cm !== undefined) { const w = edit(x); if (o.cm) w.tables[T].cellMarks = o.cm; else delete w.tables[T].cellMarks; }
     for (const [x, v] of st.memb) {
       const d = trainDoc(x); if (!d?.tables?.[T] || (d.tables[T].col || "") === v) continue;
       const w = edit(x); if (v) w.tables[T].col = v; else delete w.tables[T].col;
@@ -6011,8 +6036,8 @@ function columnDialog(id, pick, st) {
     <label class="f" style="margin-top:10px"><span>Column heading (optional)</span><input id="dColName" value="${esc(headNow)}" placeholder="${esc(tableColumns(T, trsT).find(c => c.some(x => x.id === id)).main.map(x => x.trainName).filter(Boolean)[0] || "e.g. Florida Special")}" autocomplete="off"></label>
     <p class="small muted" style="margin:2px 0 0">Leave blank to use the main train's name. Trains that only connect into the column don't add their names.</p>
     ${tr.copyOf || isRefIn(tr, T, trsT) ? (() => { const rowsT = (t.rows || []).filter(r => !r.divider), ex = st.extra.get(id), only = ex ? ex.on : tr.tables[T].onlyRows, printed = ex ? ex.printed : (tr.tables[T].printedAs || ""); return `<label class="f" style="margin-top:10px"><span>Number printed over this ${tr.copyOf ? "repeat" : "reference"} column (optional)</span><input id="dColPrinted" value="${esc(printed)}" placeholder="${esc(tr.trainNo || "")}" autocomplete="off"></label>
-    <div class="f" style="margin-top:10px"><span>Rows this ${tr.copyOf ? "repeat" : "reference"} column shows</span><div class="row" style="gap:6px;margin:2px 0 4px"><button type="button" class="small-btn" id="dOnlyAll">Tick all</button><button type="button" class="small-btn" id="dOnlyNone">Clear</button><span class="small muted" id="dOnlyCount"></span></div><div id="dOnlyList" style="max-height:260px;overflow:auto;border:1px solid var(--rule);border-radius:6px;padding:4px 6px">${rowsT.map((r, i) => `<label class="row small" style="gap:6px;margin:2px 0;flex-wrap:nowrap"><input type="checkbox" data-onlyrow="${esc(r.rid)}" data-oi="${i}" ${!only || only.includes(r.rid) ? "checked" : ""}> ${esc(S.stById.get(r.stationId)?.name || r.stationId)} <span class="muted">${esc(r.miles || "")}</span><span style="margin-left:auto;display:flex;gap:4px;flex:none"><button type="button" class="ghost small-btn" data-obelow="1" data-i="${i}" title="Tick this row and every row below it">Tick ↓</button><button type="button" class="ghost small-btn" data-obelow="0" data-i="${i}" title="Clear this row and every row below it">Clear ↓</button></span></label>`).join("")}</div>
-    <p class="small muted" style="margin:2px 0 0">Untick the rows the Guide leaves blank in this column, for a column that shows only part of the train's run. "Tick ↓" or "Clear ↓" ticks or clears a row and everything below it; Shift-click ticks or clears a stretch.</p></div>`; })() : ""}`, "Save", doSave);
+    <div class="f" style="margin-top:10px"><span>Rows this ${tr.copyOf ? "repeat" : "reference"} column shows</span><div class="row" style="gap:6px;margin:2px 0 4px"><button type="button" class="small-btn" id="dOnlyAll">Tick all</button><button type="button" class="small-btn" id="dOnlyNone">Clear</button><span class="small muted" id="dOnlyCount"></span></div><div id="dOnlyList" style="max-height:260px;overflow:auto;border:1px solid var(--rule);border-radius:6px;padding:4px 6px">${rowsT.map((r, i) => `<label class="row small" style="gap:6px;margin:2px 0;flex-wrap:nowrap"><input type="checkbox" data-onlyrow="${esc(r.rid)}" data-oi="${i}" ${!only || only.includes(r.rid) ? "checked" : ""}> ${esc(S.stById.get(r.stationId)?.name || r.stationId)} <span class="muted">${esc(r.miles || "")}</span>${tr.copyOf && origStop(r.rid) ? `<input data-cmark="${esc(r.rid)}" value="${esc(markNow(r.rid))}" placeholder="no mark" title="Mark as printed in this column (the train's own: ${esc(origStop(r.rid).mark || "none")})" autocomplete="off" style="width:4.5em;margin-left:6px">` : ""}<span style="margin-left:auto;display:flex;gap:4px;flex:none"><button type="button" class="ghost small-btn" data-obelow="1" data-i="${i}" title="Tick this row and every row below it">Tick ↓</button><button type="button" class="ghost small-btn" data-obelow="0" data-i="${i}" title="Clear this row and every row below it">Clear ↓</button></span></label>`).join("")}</div>
+    <p class="small muted" style="margin:2px 0 0">${tr.copyOf ? "The box after a station is the mark printed beside its time in this column (it starts as the train's own mark; clear it for none). " : ""}Untick the rows the Guide leaves blank in this column, for a column that shows only part of the train's run. "Tick ↓" or "Clear ↓" ticks or clears a row and everything below it; Shift-click ticks or clears a stretch.</p></div>`; })() : ""}`, "Save", doSave);
   // "Apply" saves and stays open (on the same train, with the choices cleared) so the next column can be set up straight away
   const ap = document.createElement("button"); ap.id = "dApply"; ap.type = "button"; ap.textContent = "Apply and keep editing"; ap.title = "Save these choices and keep this window open";
   $("dOk").before(ap);
@@ -6688,6 +6713,8 @@ function tableColumns(T, trs) {
       if (c && linkKind(l) === "conn") continue;
       const o = (l.trainId && ids.has(l.trainId) && trs.find(y => y.id === l.trainId)) || (l.phId && trs.find(y => y.id === l.phId)) || byNo.get(`${l.rr}|${l.trainNo}`);
       if (!o || o.id === x.id || (colOf(o) && linkKind(l) === "conn")) continue;
+      // …nor does a through link pull a train out of a repeat column it was put in by hand (NH Table 5's 103, in the 99-103 repeat column, runs on from 99)
+      { const co = colOf(o); if (co && co !== "own" && ids.has(co) && co !== x.id && co !== c && trs.find(y => y.id === co)?.copyOf === x.id) continue; }
       // home trains joined to each other first (SCL 12 · 5 on an SCL table), then everything else
       if ((isHome(x) && isHome(o)) !== !pass) continue;
       if (!pass && hand.has(x.id) && hand.has(o.id) && find(x.id) !== find(o.id)) continue;
