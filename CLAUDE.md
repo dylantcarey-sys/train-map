@@ -27,6 +27,7 @@ Dylan's personal project: historic passenger timetables (starting with the April
 4. Before publishing, read `presence/desk` with ArtifactData (get). If `dialogOpen` is true and `at` is within the last 2 hours, Dylan has a pop-up open: don't publish (or write data); tell him it's ready and wait until he says go or the flag clears. Building and testing locally is always fine.
 5. Publish `desk/dist/timetable-desk.html` with the Artifact tool to the Desk's URL: https://claude.ai/artifact/5Q5YhkF8LaqtskkSX1gTBe (keep its capabilities: db, downloads, user).
 6. Commit the source and the built file together.
+7. Assume Dylan has merged each PR once it's opened (Dec 21): start every change on a fresh branch from `origin/main`, never add commits to a branch whose PR is already open.
 
 ## Changing the map
 
