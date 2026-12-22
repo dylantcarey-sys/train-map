@@ -423,7 +423,7 @@ const Core = (() => {
     }
     return out;
   }
-  const trainNoSort = (a, b) => { const na = parseInt(a, 10), nb = parseInt(b, 10); return (isNaN(na) ? 1e9 : na) - (isNaN(nb) ? 1e9 : nb) || String(a).localeCompare(String(b)); };
+  const trainNoSort = (a, b) => { const na = parseInt(a, 10), nb = parseInt(b, 10); return (isNaN(na) ? 1e9 : na) - (isNaN(nb) ? 1e9 : nb) || String(a).localeCompare(String(b), undefined, { numeric: true }); };   // lettered numbers (NH N6, N10, N16) in number order
 
   const tableNoSort = (a, b) => { const A = String(a ?? "").trim(), B = String(b ?? "").trim(); const k = s => !s ? 2 : /^\d/.test(s) ? 1 : 0; return k(A) - k(B) || A.localeCompare(B, undefined, { numeric: true, sensitivity: "base" }); };
   // one standard wording for days: "Mondays, Wednesdays, and Fridays" / "Mon. Wed. Fri." -> "Monday, Wednesday and Friday only";
