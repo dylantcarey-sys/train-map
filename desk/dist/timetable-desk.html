@@ -4477,7 +4477,11 @@ function runSuffix(tr, rr, allTr) {
   const peers = nsOf(tr).map(o => allTr.find(y => y.id === o)).filter(x => x && trRR(x) === rr && x.trainNo === tr.trainNo);
   if (!peers.length) return "";
   const nm = tr.trainName || "";
-  return peers.some(x => (x.trainName || "") === nm) ? ` ${nm ? nm + " " : ""}(${tr.frequency || "Daily"})` : " " + (nm || tr.id.slice(0, 4));
+  if (!peers.some(x => (x.trainName || "") === nm)) return " " + (nm || tr.id.slice(0, 4));
+  // same name and same days too (PC 502 Mon-Fri Philadelphia-Trenton and Providence-Boston, Dec 23): add its ends, else they'd share one id and run as one train
+  const fr = tr.frequency || "Daily", same = peers.some(x => (x.trainName || "") === nm && (x.frequency || "Daily") === fr);
+  const ends = () => { const st = (tr.stops || []).filter(s => s.stationId && !s.pass && !s.disp); const n = id => S.stById.get(id)?.name || id; return st.length ? n(st[0].stationId) + " – " + n(st[st.length - 1].stationId) : tr.id.slice(0, 4); };
+  return ` ${nm ? nm + " " : ""}(${fr}${same ? ", " + ends() : ""})`;
 }
 // trains with other numbers that run as one train (BN 9, 25 and 31 Chicago–St. Paul, "Runs combined with"): each keeps its own run,
 // the stops where their times match are marked shared, and the one with the most stops leads, so the map draws one train there
@@ -4554,7 +4558,7 @@ async function buildRows(only) {
     const { stops, conflicts } = Core.mergeStops(groups, tzOffFn(tables));
     zoneChangeFix(stops, tables);
     const eff = Core.effectiveTimes(stops);
-    const clock = Core.dayClock(eff, (i, f) => timeTz(stops[i], f, tables));
+    const clock = Core.dayClock(eff.map((e, i) => stops[i].disp ? { arr: "", dep: "" } : e), (i, f) => timeTz(stops[i], f, tables));   // a Table-only stop's times don't count for the run's days
     const tl = keys.map(k => tables.get(k));
     const rr = tr.rr || tl[0]?.rr || "";
     const lowest = statusIdx(tStatus(tr));
