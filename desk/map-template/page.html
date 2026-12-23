@@ -249,7 +249,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   const selLayer = new GraphicsLayer({ title: "Selected train's run and connections" });
   const trainsLayer = new GraphicsLayer({ title: "Trains" });
   const labelsLayer = new GraphicsLayer({ title: "Train labels" });
-  let dotsLayer = null, terminiLayer = null;
+  let dotsLayer = null, terminiLayer = null, otherLayer = null;
   map.addMany([linesLayer, routeLayer, gapLayer, selLayer]);
   map.addMany([trainsLayer, labelsLayer]);
   // popups open by hand (below), so a tap on a train never also opens a station's popup on top of the train's details
@@ -368,7 +368,10 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     S.rows = rows; S.allTrips = C.tripsFromExport(rows);
     const sources = [...new Map(S.allTrips.map(t => [t.source, t.sourceDate])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     S.sourceList = sources;
-    if (!sources.some(([s]) => s === S.source)) S.source = (sources.find(([s]) => isGuide(s)) || sources.find(([s]) => !/\(GTFS\)|^Modern trains/.test(s)) || sources[sources.length - 1] || [""])[0];
+    // opens on the Official Guide with the most trains, so a guide just started (Nov 1968) isn't the first thing shown
+    const nTr = new Map(); for (const t of S.allTrips) nTr.set(t.source, (nTr.get(t.source) || 0) + 1);
+    const fullest = sources.filter(([s]) => isGuide(s)).sort((a, b) => (nTr.get(b[0]) || 0) - (nTr.get(a[0]) || 0))[0];
+    if (!sources.some(([s]) => s === S.source)) S.source = (fullest || sources.find(([s]) => !/\(GTFS\)|^Modern trains/.test(s)) || sources[sources.length - 1] || [""])[0];
     fillSources();
     $("dataNote").innerHTML = note;
     if (!S.dateSource || S.dateSource !== S.source) dateForSource();
@@ -501,9 +504,11 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
         attributes: { title: "Fix needed here", why: L.why || "", fix: L.fix || "", snap: L.snap || "", trains: [...L.trains].join(", ") }, popupTemplate: gp })); }
   }
   function drawStations() {
-    if (dotsLayer) map.remove(dotsLayer); if (terminiLayer) map.remove(terminiLayer);
+    if (dotsLayer) map.remove(dotsLayer); if (terminiLayer) map.remove(terminiLayer); if (otherLayer) { map.remove(otherLayer); otherLayer = null; }
     const ends = new Map();
-    const onlyW = $("onlyWatchedLines").checked, shownTrips = S.trips.filter(t => !onlyW || !S.rrOff.has(t.rr));
+    // with railroads hidden (one company only), stations and terminals of the hidden ones fade into the background,
+    // or go away with "Only lines of the railroads being shown" (Dylan, Dec 22)
+    const onlyW = $("onlyWatchedLines").checked, shownTrips = S.trips.filter(t => !S.rrOff.has(t.rr));
     for (const t of shownTrips) for (const s of [t.stops[0], t.stops[t.stops.length - 1]]) { if (!ends.has(s.sid)) ends.set(s.sid, new Set()); ends.get(s.sid).add(t.id); }
     const stops = new Map();
     for (const t of shownTrips) for (const s of t.stops) { if (!stops.has(s.sid)) stops.set(s.sid, new Set()); stops.get(s.sid).add(t.id); }
@@ -521,6 +526,14 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
       labelingInfo: [{ labelExpressionInfo: { expression: "$feature.label" }, labelPlacement: "above-right", minScale: END_LABEL_SCALE, symbol: { type: "text", color: [30, 40, 50], haloColor: "white", haloSize: 1.5, font: { size: 10.5, weight: "bold" } } }],
       popupTemplate: { title: "{label}", content: "Trains starting or ending here: {trains}" } });
     map.add(dotsLayer, 3); map.add(terminiLayer, 4);
+    if (S.rrOff.size && !onlyW) {
+      const other = new Map(); for (const t of S.trips) if (S.rrOff.has(t.rr)) for (const s of [t.stops[0], t.stops[t.stops.length - 1]]) if (!stops.has(s.sid) && S.stations.get(s.sid)) { if (!other.has(s.sid)) other.set(s.sid, new Set()); other.get(s.sid).add(t.id); }
+      otherLayer = new FeatureLayer({ title: "Other railroads' terminals", objectIdField: "oid", geometryType: "point", spatialReference: { wkid: 4326 }, fields,
+        source: [...other].map(([sid, set]) => g(S.stations.get(sid), { trains: [...set].join(", ") })),
+        renderer: { type: "simple", symbol: { type: "simple-marker", size: 4, color: [150, 155, 160, 0.35], outline: { color: [255, 255, 255, 0.3], width: 0.4 } } },
+        popupTemplate: { title: "{label}", content: "Trains of hidden railroads starting or ending here: {trains}" } });
+      map.add(otherLayer, 3);
+    }
   }
 
   // ---------- trains ----------
@@ -595,7 +608,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     const rrs = [...S.colors.keys()];
     const names = new Map(S.trips.map(t => [t.rr, t.rrName]));
     $("rrChecks").innerHTML = rrs.map(r => `<label class="chk"><input type="checkbox" data-rr="${esc(r)}" ${S.rrOff.has(r) ? "" : "checked"}><span class="sw" style="background:${S.colors.get(r)}"></span><button type="button" class="rrname" data-only="${esc(r)}" title="Show only ${esc(r)} (click again to show every railroad)">${esc(r)} <span class="hint" style="margin:0">${esc(names.get(r) || "")}</span></button></label>`).join("");
-    const after = () => { renderRRChecks(); renderList(); drawLines(); if ($("onlyWatchedLines").checked) drawStations(); render(); };
+    const after = () => { renderRRChecks(); renderList(); drawLines(); drawStations(); render(); };
     const off = rrs.filter(r => S.rrOff.has(r)).length;
     $("rrHidden").textContent = off ? `${off} of ${rrs.length} railroads hidden` : "";
     $("rrAll").disabled = !off; $("rrNone").disabled = off === rrs.length;

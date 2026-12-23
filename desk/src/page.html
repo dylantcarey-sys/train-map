@@ -4071,6 +4071,17 @@ async function buildRows(only) {
     }
   }
   combineRuns(rows, rowTr, allTr);
+  // links name their train by its own export id, not "RR number": a number with several records (SOU 1's daily and
+  // Tue/Thu/Sun runs, SCL 5's sections, CN 12's seasons) otherwise linked the map to all of them (Dylan, Dec 22)
+  { const I = k => HEAD.indexOf(k), iId = I("train_id"), iSec = I("section"), ids = new Map();
+    rows.forEach((r, n) => { const k = r[0] + "|" + rowTr[n].id, base = r[iSec] ? String(r[iId]).replace(/\s*\([^)]*\)\s*$/, "") : r[iId]; if (!ids.has(k)) ids.set(k, new Set()); ids.get(k).add(base); });
+    const at = c => c.stationId ? " at " + (S.stById.get(c.stationId)?.name || c.stationId) + " (" + c.stationId + ")" : "";
+    const exact = (src, arr) => arr.filter(c => c?.trainNo || c?.rr || c?.trainId).flatMap(c => { const got = c.trainId && ids.get(src + "|" + c.trainId); return got ? [...got].map(x => x + at(c)) : [link([c])].filter(Boolean); }).join("; ");
+    const cols = [["continues_from", "from", "cars"], ["continues_as", "to", "cars"], ["connects_from", "from", "conn"], ["connects_to", "to", "conn"]].map(([h, d, k]) => [I(h), d, k]);
+    const memo = new Map();
+    rows.forEach((r, n) => { const tr = rowTr[n], mk = r[0] + "|" + tr.id;
+      if (!memo.has(mk)) memo.set(mk, cols.map(([, d, k]) => exact(r[0], links(tr, d).filter(c => linkKind(c) === k))));
+      memo.get(mk).forEach((v, j) => { r[cols[j][0]] = v; }); }); }
   return { rows, rowTr, tablesBySrc };
 }
 async function exportJSON() {
@@ -6645,8 +6656,17 @@ async function renderHome() {
     return `<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2 style="margin:0">${esc(d.src.name)}</h2><div class="row" style="gap:6px"><span class="small muted">${(p => `${p.filter(t => tStatusOf(t, d.trains.some(tr => tr.tables?.[t.id]) ? 1 : 0) === "done").length} of ${p.length} passenger tables done`)(d.tables.filter(t => !isFreightTable(t)))}${d.tables.some(isFreightTable) ? ` (+ ${d.tables.filter(isFreightTable).length} freight)` : ""} · ${d.trains.filter(tr => Object.keys(tr.tables || {}).length).length} trains</span>${tblOrderSelect("homeTblOrder")}<button class="small-btn" data-newtable="${esc(d.src.id)}">＋ New table</button></div></div>
       <table class="tbls"><thead><tr><th>Table</th><th>Trains</th><th>Stops</th><th>Progress</th><th>Last edited</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }).join("");
-  const sumBlocks = summed.filter(d => d.summary.nTables).map(d => `<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2 style="margin:0">${esc(d.src.name)}</h2><div class="row" style="gap:6px"><span class="small muted">${d.summary.nTables} tables · ${d.summary.nTrains} trains · ${(d.summary.byStatus || {}).complete || 0} done · ${(d.summary.nStops || 0).toLocaleString()} stops</span><button class="small-btn" data-opensrc="${esc(d.src.id)}">Open this guide</button></div></div></div>`).join("");
-  const notStarted = data.filter(d => !d.tables.length && !(d.summary && d.summary.nTables));
+  // below the guide being worked on: every Official Guide by date, then every railroad timetable by railroad and date,
+  // each with its counts and a button to open it (Dylan, Dec 22)
+  const listed = data.filter(d => !started.includes(d));
+  const statsOf = d => d.summary?.nTables ? `${d.summary.nTables} table${d.summary.nTables === 1 ? "" : "s"} · ${d.summary.nTrains} trains · ${(d.summary.byStatus || {}).complete || 0} done · ${(d.summary.nStops || 0).toLocaleString()} stops` : d.tables.length ? `${d.tables.length} tables` : "not started";
+  const srcRow = d => { const go = d.summary?.nTables || d.tables.length;
+    return `<tr><td><b>${esc(d.src.name)}</b>${d.src.kind === "company" && d.src.title ? `<div class="small muted">${esc(d.src.title)}</div>` : ""}</td><td class="small muted">${esc(d.src.dateText || d.src.date || "")}</td><td class="small ${go ? "" : "muted"}">${statsOf(d)}</td><td class="act">${go ? `<button class="small-btn" data-opensrc="${esc(d.src.id)}">Open</button>` : `<button class="small-btn ghost" data-newtable="${esc(d.src.id)}" title="Open this source and add its first table">Start</button>`}</td></tr>`; };
+  const guides = listed.filter(d => d.src.kind !== "company").sort((a, b) => (a.src.date || "").localeCompare(b.src.date || ""));
+  const rrNm = d => { const r = S.rrByAbbrev?.get(d.src.rr); return r ? rrLabel(r) : d.src.rr || d.src.name; };
+  const tts = listed.filter(d => d.src.kind === "company").sort((a, b) => rrNm(a).localeCompare(rrNm(b)) || (a.src.date || "").localeCompare(b.src.date || ""));
+  const srcTable = (title, list) => list.length ? `<div class="card"><h2>${title}</h2><table class="tbls srclist"><thead><tr><th>Source</th><th>Date</th><th>Entered</th><th></th></tr></thead><tbody>${list.map(srcRow).join("")}</tbody></table></div>` : "";
+  const sumBlocks = srcTable("Official Guides", guides) + srcTable("Railroad timetables", tts);
   el.innerHTML = `
     <div class="card"><h2>Pick up where you left off</h2><div class="resume">${resume.join("")}</div>${recentHtml}</div>
     <div class="card"><h2>So far</h2><div class="tiles">
@@ -6660,7 +6680,6 @@ async function renderHome() {
     <div class="legend-s">${STATUS.map(([k, l]) => `<span><i class="s-${k}"></i>${esc(l)}: ${counts[k]}</span>`).join("")}</div></div>
     ${attn.length ? `<div class="card"><h2>Needs a look (${attn.length})</h2><ul class="attn">${attn.slice(0, 40).join("")}</ul>${attn.length > 40 ? `<div class="small muted">…and ${attn.length - 40} more</div>` : ""}</div>` : ""}
     ${srcBlocks || ""}${sumBlocks}
-    ${notStarted.length ? `<div class="card"><h2>Not started yet</h2><div class="row" style="gap:6px;flex-wrap:wrap">${notStarted.map(d => `<button class="small-btn" data-newtable="${esc(d.src.id)}" title="Open this source and add its first table">${esc(d.src.name)}</button>`).join("")}</div></div>` : ""}
     <div class="card"><h2>Other tools</h2><div class="row" style="gap:8px;flex-wrap:wrap">
       <button id="hRailroads">Railroads</button><button id="hStations">Station list and new stations</button><a id="hMap" class="btn primary" href="https://dylantcarey-sys.github.io/train-map/" target="_blank" rel="noopener">Open the train map</a><button id="hMapDl" ${S.dl ? "" : "disabled"} title="A copy of the map with everything entered up to this minute">Download map with today's entries</button><button id="hExport" ${S.dl ? "" : "disabled"}>Export CSV</button><button id="hBackup" class="ghost" ${S.dl ? "" : "disabled"}>Backup (JSON)</button><button id="hAddSource" class="ghost">Add a source</button><button id="hRefresh" class="ghost">Refresh this summary</button><button id="hTidy" class="ghost" title="Rewrites this guide's trains without blank fields, so they take less room and load faster. Nothing you see changes.">Tidy storage</button></div></div>`;
   el.querySelectorAll("[data-go]").forEach(b => b.onclick = () => goTo(JSON.parse(b.dataset.go)));
