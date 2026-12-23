@@ -399,6 +399,9 @@ const Core = (() => {
       if (!hhmm) return null;
       let et = toMin(hhmm) + (TZ_OFF[tz] ?? 0);
       if (prev != null && et + add < prev - 5) add += 1440;
+      // and back a day when a zone change makes the next time read a whole day late (CSS 42: New Carlisle 00:19 Eastern,
+      // Hudson Lake 23:21 Central is two minutes later, not a day later; Dec 23)
+      while (prev != null && et + add - 1440 >= prev - 5) add -= 1440;
       et += add; prev = et; if (start == null) start = et;
       const localAbs = et - (TZ_OFF[tz] ?? 0);
       return { day: Math.floor(localAbs / 1440) + 1, elapsed: et - start };

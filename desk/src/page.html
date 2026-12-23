@@ -4028,6 +4028,32 @@ function combineRuns(rows, rowTr, allTr) {
 }
 async function buildCSV() { const { rows } = await buildRows(); return rows.length ? Core.toCSV(HEAD, rows) : ""; }
 // every run's stops as export rows (HEAD columns); only: source ids to include (all when left out)
+// a station where the time zone changes, printed on one row with its arrival in one zone and its departure in the other
+// (BN 25 Mandan: arrive 4:50 Central, leave 4:00 Mountain; Paradise: arrive 21:05 Mountain, leave 20:08 Pacific) read as a
+// departure before the arrival, and the day count added a whole day there (the map held No. 25 at Mandan for 24 hours, Dec 23).
+// When a stop leaves less than three hours "before" it arrives, the arrival takes the zone of the stop before it, or the
+// departure the zone of the stop after it, whichever puts the departure at or after the arrival.
+function zoneChangeFix(stops, tables) {
+  const off = z => Core.TZ_OFF[z] ?? 0, timed = s => !s.pass && (s.arr || s.dep), m = Core.toMin;
+  stops.forEach((s, i) => {
+    if (s.pass || !(s.arr || s.dep)) return;
+    const prev = stops.slice(0, i).reverse().find(timed), next = stops.slice(i + 1).find(timed);
+    const pz = prev && timeTz(prev, prev.dep ? "dep" : "arr", tables), nz = next && timeTz(next, next.arr ? "arr" : "dep", tables);
+    const pt = prev && m(prev.dep || prev.arr), nt = next && m(next.arr || next.dep);
+    const a = s.arr ? m(s.arr) : null, d = s.dep ? m(s.dep) : null;
+    let za = timeTz(s, "arr", tables), zd = timeTz(s, "dep", tables);
+    const back = (x, zx, y, zy) => x != null && y != null && x + off(zx) > y + off(zy) && x + off(zx) - (y + off(zy)) <= 180;   // y comes "before" x by under 3 hours
+    // leaving before arriving (westbound: BN 25 Mandan, Paradise)
+    if (a != null && d != null && back(a, za, d, zd)) {
+      if (pz && off(pz) !== off(za) && !back(a, pz, d, zd)) { s._arrTz = za = pz; }
+      else if (nz && off(nz) !== off(zd) && !back(a, za, d, nz)) { s._depTz = zd = nz; }
+    }
+    // the next stop "before" this departure (eastbound: BN 26 Mandan 22:56 Central, AT&SF 24 Dodge City 5:35 Central)
+    if (d != null && nz && off(nz) !== off(zd) && back(d, zd, nt, nz) && !back(d, nz, nt, nz) && !(a != null && back(a, za, d, nz))) { s._depTz = zd = nz; }
+    // this arrival "before" the stop before it left
+    if (a != null && pz && off(pz) !== off(za) && back(pt, pz, a, za) && !back(pt, pz, a, pz) && !(d != null && back(a, pz, d, zd))) { s._arrTz = za = pz; }
+  });
+}
 async function buildRows(only) {
   const rows = [], rowTr = []; const rrName = ab => rrBizName(ab);
   const link = arr => arr.filter(c => c?.trainNo || c?.rr).map(c => `${c.rr || ""} ${c.trainNo || ""}${c.stationId ? " at " + (S.stById.get(c.stationId)?.name || c.stationId) + " (" + c.stationId + ")" : ""}`.replace(/\s+/g, " ").trim()).join("; ");
@@ -4046,6 +4072,7 @@ async function buildRows(only) {
     for (const sec of secs.length ? secs : [""]) {
     const groups = keys.map(k => ({ key: k, stops: (tr.stops || []).filter(s => s.tableId === k && (!sec || !s.section || s.section === sec)) }));
     const { stops, conflicts } = Core.mergeStops(groups, tzOffFn(tables));
+    zoneChangeFix(stops, tables);
     const eff = Core.effectiveTimes(stops);
     const clock = Core.dayClock(eff, (i, f) => timeTz(stops[i], f, tables));
     const tl = keys.map(k => tables.get(k));
