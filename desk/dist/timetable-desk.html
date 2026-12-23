@@ -1147,7 +1147,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
     if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
     if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
     const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
-window.__deskHook = () => ({ columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+window.__deskHook = () => ({ combinedRunHTML, trainDoc, columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -2280,7 +2280,13 @@ function otherTablesLine(tr) {
 
 // the whole run of a train, combined from all its tables: one row per stop, marks spelled out ("Flag stop to receive or discharge…"), and the tables that print each stop
 function combinedRunHTML(tr) {
-  const merged = Core.mergeStops(groupsFor(tr), tzOffFn());
+  // a table where this train is printed in another train's column (NH 186's Stamford–Bridgeport times in 176's column on NH Table 5,
+  // marked r "leaving time of connecting train"): its marks describe the connection, not the train, so they stay on that table and
+  // stay out of the Whole run's notes, as long as some table prints the train in a column of its own (Dylan, Dec 23)
+  const inOther = k => { const c = tr.tables?.[k]?.col; return !!c && c !== "own" && c !== tr.id; };
+  const ownSomewhere = Object.keys(tr.tables || {}).some(k => tableById(k) && !inOther(k));
+  const groups = groupsFor(tr).map(g => ownSomewhere && inOther(g.key) ? { ...g, stops: g.stops.map(x => { const { mark, ...rest } = x; return rest; }) } : g);
+  const merged = Core.mergeStops(groups, tzOffFn());
   const confAt = new Set(merged.conflicts.map(c => c.stationId));
   const secs = sectionNames(merged.stops);
   const fq = tr.frequency || "Daily", dayOf = s => s.days && s.days !== fq ? s.days : "";   // only days that differ from the train's own
