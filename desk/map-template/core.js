@@ -315,7 +315,13 @@ const MapCore = (() => {
     const out = [], seen = new Set(), ids = nearestNodes(net, p, maxD);
     const own = id => !!fac && net.adj[id].some(e => e[2] >= 0 && fac(e[2]) <= 1);
     for (const id of ids) { const k = net.comp[id]; if (seen.has(k)) continue; seen.add(k); out.push({ id, d: dist(p, net.nodes[id]), comp: k, own: own(id) }); }
-    if (fac) { const id = ids.find(own); if (id != null && !out.some(c => c.id === id)) out.push({ id, d: dist(p, net.nodes[id]), comp: net.comp[id], own: true }); }
+    // and the nearest node on each other line of its own railroad within reach (up to four): paired track drawn as two lines
+    // (ATSF/DRGW Joint Line, Palmer Lake to Denver) meets only at its ends, so each station must start on the same one (Dec 23)
+    if (fac) { const lineSeen = new Set(out.flatMap(c => net.adj[c.id].map(e => e[2]))); let extra = 0;
+      for (const id of ids) { if (extra >= 4) break; const ls = net.adj[id].filter(e => e[2] >= 0 && fac(e[2]) <= 1).map(e => e[2]);
+        if (!ls.length || ls.every(l => lineSeen.has(l)) || out.some(c => c.id === id)) continue;
+        ls.forEach(l => lineSeen.add(l)); out.push({ id, d: dist(p, net.nodes[id]), comp: net.comp[id], own: true }); extra++; } }
+    for (const c of out) c.lines = new Set(net.adj[c.id].map(e => e[2]).filter(l => l >= 0));
     return out;
   }
   function closestBreak(net, ca, cb, a, b) {
@@ -406,9 +412,10 @@ const MapCore = (() => {
             // pairs on one connected piece, nearest first; a pair on the train's own lines at both ends is tried first,
             // and the next pairs are tried in turn while a route is only a long detour or isn't found
             const pairs = []; for (const x of ca) for (const y of cb) if (x.comp === y.comp) pairs.push([x, y]);
-            pairs.sort((p1, p2) => (p2[0].own && p2[1].own) - (p1[0].own && p1[1].own) || p1[0].d + p1[1].d - p2[0].d - p2[1].d);
+            const same = pr => [...pr[0].lines].some(l => pr[1].lines.has(l));
+            pairs.sort((p1, p2) => (p2[0].own && p2[1].own) - (p1[0].own && p1[1].own) || same(p2) - same(p1) || p1[0].d + p1[1].d - p2[0].d - p2[1].d);
             const best = pairs[0], tries = [];
-            for (const pr of pairs.slice(0, 4)) {
+            for (const pr of pairs.slice(0, 6)) {
               const o = { pts: null, used: [], why: "", fix: "", at: null, long: false };
               const sd = dist(net.nodes[pr[0].id], net.nodes[pr[1].id]);
               const r = route(net, pr[0].id, pr[1].id, fac, sd * 5 + 25000);
