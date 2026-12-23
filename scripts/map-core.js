@@ -144,7 +144,7 @@ const MapCore = (() => {
       if (!by.has(k)) by.set(k, { key: k, id: r.train_id, section: r.section || "", base: r.section ? String(r.train_id).replace(/\s*\([^)]*\)\s*$/, "") : r.train_id, color: /^#[0-9a-f]{6}$/i.test(r.rr_color || "") ? r.rr_color : "", lineNames: String(r.lines || "").split(/[;\n]+/).map(x => x.trim()).filter(Boolean), source: r.source || "", sourceDate: r.source_date || "", rr: r.rr || "", rrName: r.railroad || "", no: r.train_no || "", name: r.train_name || "", alsoCalled: r.also_called || "", names: r.names || "", combo: r.runs_with || "", comboLead: r.run_lead === "1", freq: r.frequency || "", consist: r.consist || "", notes: r.train_notes || "", tables: new Set(), status: r.status || "", from: r.continues_from || "", to: r.continues_as || "", stops: [] });
       const t = by.get(k); (r.tables || "").split(/;\s*/).filter(Boolean).forEach(x => t.tables.add(x));
       const ign = /^(yes|true|1)$/i.test(String(r.time_ignored || "").trim());
-      t.stops.push({ ign, miles: parseFloat(r.miles), printed: ign ? [r.arrival, r.departure].filter(Boolean).join("/") : "", seq: +r.stop_sequence || t.stops.length + 1, sid: r.station_id, name: r.station || r.station_id, town: r.city || "", state: r.state || "", arr: ign ? "" : r.arrival || "", dep: ign ? "" : r.departure || "", tz: r.tz || "ET", arrTz: r.arrival_tz || r.tz || "ET", depTz: r.departure_tz || r.tz || "ET", mark: r.mark || "", markMeaning: r.mark_meaning || "", notes: r.stop_notes || "", shared: r.stop_section === "shared", sdays: r.stop_days || "", via: String(r.via || "").split(/;\s*/).filter(Boolean), tables: (r.tables || "").split(/;\s*/).filter(Boolean) });
+      t.stops.push({ ign, miles: parseFloat(r.miles), printed: ign ? [r.arrival, r.departure].filter(Boolean).join("/") : "", seq: +r.stop_sequence || t.stops.length + 1, sid: r.station_id, name: r.station || r.station_id, town: r.city || "", state: r.state || "", arr: ign ? "" : r.arrival || "", dep: ign ? "" : r.departure || "", el: [r.arrival_elapsed_min, r.departure_elapsed_min].map(v => v === "" || v == null ? NaN : +v), tz: r.tz || "ET", arrTz: r.arrival_tz || r.tz || "ET", depTz: r.departure_tz || r.tz || "ET", mark: r.mark || "", markMeaning: r.mark_meaning || "", notes: r.stop_notes || "", shared: r.stop_section === "shared", sdays: r.stop_days || "", via: String(r.via || "").split(/;\s*/).filter(Boolean), tables: (r.tables || "").split(/;\s*/).filter(Boolean) });
       if (!t.links) { const lk = (txt, dir, kind) => String(txt || "").split(/;\s*/).map(x => x.match(/^(.+?)(?: at (.+?) \((\S+)\))?$/)).filter(m => m && m[1].trim()).map(m => ({ id: m[1].trim(), sid: m[3] || "", at: m[2] || "", dir, kind }));
         t.links = [...lk(r.continues_from, "from", "cars"), ...lk(r.continues_as, "to", "cars"), ...lk(r.connects_from, "from", "conn"), ...lk(r.connects_to, "to", "conn")]; t.tags = String(r.tags || "").split(/;\s*/).filter(Boolean); }
     }
@@ -158,7 +158,11 @@ const MapCore = (() => {
       // stations entered top-to-bottom for a train that reads upward: times run backwards, so flip
       const seq = t.stops.flatMap(s => [[s.arr, s.arrTz], [s.dep, s.depTz]].filter(x => toMin(x[0]) != null).map(([x, z]) => toMin(x) + (TZ_OFF[z || s.tz] ?? 0)));
       // (a drop of more than 12 hours is the train passing midnight, e.g. Princeton Junction 11:56 pm -> Princeton 12:02 am)
-      let up = 0, down = 0; for (let i = 1; i < seq.length; i++) { const d = seq[i] - seq[i - 1]; if (d > 0 && d < 720 || d < -720) up++; else if (d < 0 || d >= 720) down++; }
+      let up = 0, down = 0, small = 0; for (let i = 1; i < seq.length; i++) { const d = seq[i] - seq[i - 1]; if (d > 0 && d < 720 || d < -720) up++; else if (d < 0 || d >= 720) { down++; if (d < 0) small++; } }
+      // a gap of 12 hours or more between two stops (NdeM 353 San Luis Potosí 7:50 to Tampico 20:45) isn't a train read
+      // backwards when the Desk's elapsed minutes (from the printed days) keep rising and no time goes backwards
+      if (down > up && !small) { const el = t.stops.flatMap(s => [[s.arr, s.el[0]], [s.dep, s.el[1]]].filter(x => toMin(x[0]) != null).map(x => x[1]));
+        if (el.length > 1 && el.every(Number.isFinite) && el.every((v, i) => !i || v >= el[i - 1])) down = 0; }
       t.reversed = down > up;
       if (t.reversed) t.stops.reverse();
       t.shiftNote = "";
@@ -304,9 +308,14 @@ const MapCore = (() => {
     return out.sort((a, b) => a[1] - b[1]).map(a => a[0]);
   }
   // nearest node on each separate piece of network within maxD
-  function candidates(net, p, maxD) {
-    const out = [], seen = new Set();
-    for (const id of nearestNodes(net, p, maxD)) { const k = net.comp[id]; if (seen.has(k)) continue; seen.add(k); out.push({ id, d: dist(p, net.nodes[id]), comp: k }); }
+  // with a train's line preferences (fac), also the nearest node on one of its own railroad's lines, even on a piece already
+  // listed: a station between two railroads' lines (Lemont: Alton and Santa Fe; Montreal's West Island: CN and CP) then
+  // starts on the train's own line instead of the other road's (Dylan, Dec 22)
+  function candidates(net, p, maxD, fac) {
+    const out = [], seen = new Set(), ids = nearestNodes(net, p, maxD);
+    const own = id => !!fac && net.adj[id].some(e => e[2] >= 0 && fac(e[2]) <= 1);
+    for (const id of ids) { const k = net.comp[id]; if (seen.has(k)) continue; seen.add(k); out.push({ id, d: dist(p, net.nodes[id]), comp: k, own: own(id) }); }
+    if (fac) { const id = ids.find(own); if (id != null && !out.some(c => c.id === id)) out.push({ id, d: dist(p, net.nodes[id]), comp: net.comp[id], own: true }); }
     return out;
   }
   function closestBreak(net, ca, cb, a, b) {
@@ -370,11 +379,13 @@ const MapCore = (() => {
     const maxSnap = opts.maxSnap ?? 3000;
     let netBuilt = typeof netArg === "function" ? null : netArg;
     const getNet = () => netBuilt || (netBuilt = netArg ? netArg() : null);
-    const legCache = new Map(), missing = new Map(), warnings = [];
+    const legCache = new Map(), missing = new Map(), warnings = [], unmapped = new Set();
     for (const [k, g] of opts.seed || []) legCache.set(k, { ...g, trains: new Set(), seeded: true });
     const out = [];
     for (const t of trips) {
-      const ok = t.stops.filter(s => { const st = stations.get(s.sid); if (!st) { if (!(t.tags || []).some(x => /^mixed/i.test(x))) missing.set(s.sid, s.name); return false; }   /* a mixed train's small stations stay off the layer on purpose */ s.st = st; s.p = toMerc([st.lon, st.lat]); return true; });
+      const away = (t.tags || []).some(x => /^not mapped/i.test(x));   // Mexico and Central America: in the Guide, left off the map for now
+      if (away) unmapped.add(t.id);
+      const ok = t.stops.filter(s => { const st = stations.get(s.sid); if (!st) { if (!away && !(t.tags || []).some(x => /^mixed/i.test(x))) missing.set(s.sid, s.name); return false; }   /* a mixed train's small stations stay off the layer on purpose */ s.st = st; s.p = toMerc([st.lon, st.lat]); return true; });
       if (ok.length < 2) continue;
       const trip = { ...t, stops: ok, legs: [] };
       const fac = netArg && lineFactor ? lineFactor(t.rrName, t.rr, t) : null;
@@ -391,20 +402,29 @@ const MapCore = (() => {
           const own = opts.legs?.get(a.sid + ">" + b.sid);
           if (own) pts = [a.p, ...own, b.p];
           else if (net) {
-            const ca = candidates(net, a.p, maxSnap), cb = candidates(net, b.p, maxSnap);
-            let best = null;
-            for (const x of ca) for (const y of cb) if (x.comp === y.comp && (!best || x.d + y.d < best[0].d + best[1].d)) best = [x, y];
-            if (best) {
-              const sd = dist(net.nodes[best[0].id], net.nodes[best[1].id]);
-              const r = route(net, best[0].id, best[1].id, fac, sd * 5 + 25000);
-              if (r && r.tooBig) { why = "the route search between them gave up (too large an area to search)"; fix = "Tell Claude: this is a map problem, not a data problem."; }
+            const ca = candidates(net, a.p, maxSnap, fac), cb = candidates(net, b.p, maxSnap, fac);
+            // pairs on one connected piece, nearest first; a pair on the train's own lines at both ends is tried first,
+            // and the next pairs are tried in turn while a route is only a long detour or isn't found
+            const pairs = []; for (const x of ca) for (const y of cb) if (x.comp === y.comp) pairs.push([x, y]);
+            pairs.sort((p1, p2) => (p2[0].own && p2[1].own) - (p1[0].own && p1[1].own) || p1[0].d + p1[1].d - p2[0].d - p2[1].d);
+            const best = pairs[0], tries = [];
+            for (const pr of pairs.slice(0, 4)) {
+              const o = { pts: null, used: [], why: "", fix: "", at: null, long: false };
+              const sd = dist(net.nodes[pr[0].id], net.nodes[pr[1].id]);
+              const r = route(net, pr[0].id, pr[1].id, fac, sd * 5 + 25000);
+              if (r && r.tooBig) { o.why = "the route search between them gave up (too large an area to search)"; o.fix = "Tell Claude: this is a map problem, not a data problem."; }
               else if (r) {
                 const via = r.ids.map(k => net.nodes[k]); const len = via.reduce((s, p, k) => k ? s + dist(via[k - 1], p) : 0, 0);
                 const ownLen = r.steps.reduce((s, [u, v, li]) => s + (li >= 0 && fac && fac(li) <= 1 ? dist(net.nodes[u], net.nodes[v]) : 0), 0);
-                if (len < dist(a.p, b.p) * 3 + 8000) { pts = [a.p, ...via, b.p]; used = r.lines; }
-                else if (ownLen >= len * 0.8) { pts = [a.p, ...via, b.p]; used = r.lines; long = true; }
-                else { why = "the only rail route found is a long detour over other railroads' lines"; fix = "Check for a missing or broken line between these stations, or fill in “Served by” on the lines this train used."; at = [(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2]; }
-              } else { why = "no connected rail line between them"; fix = "Check the lines layer between these stations for a gap."; }
+                if (len < dist(a.p, b.p) * 3 + 8000) { o.pts = [a.p, ...via, b.p]; o.used = r.lines; }
+                else if (ownLen >= len * 0.8) { o.pts = [a.p, ...via, b.p]; o.used = r.lines; o.long = true; }
+                else { o.why = "the only rail route found is a long detour over other railroads' lines"; o.fix = "Check for a missing or broken line between these stations, or fill in “Served by” on the lines this train used."; o.at = [(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2]; }
+              } else { o.why = "no connected rail line between them"; o.fix = "Check the lines layer between these stations for a gap."; }
+              tries.push(o); if (o.pts && !o.long) break;
+            }
+            const pick = tries.find(o => o.pts && !o.long) || tries.find(o => o.pts) || tries[0];
+            if (pick) ({ pts, used, why, fix, at, long } = pick);
+            if (best) {
             } else if (!ca.length || !cb.length) {
               const far = !ca.length ? a : b; why = `${far.name} is more than ${maxSnap / 1000} km from any line`; fix = `Move the ${far.name} station point onto its line, or add the missing line.`; at = far.p;
             } else {
@@ -442,7 +462,7 @@ const MapCore = (() => {
       trip.start = ok[0].depAbs; trip.end = ok[ok.length - 1].arrAbs;
       out.push(trip);
     }
-    return { trips: out, legs: [...legCache.values()], legCache, missing: [...missing].map(([id, name]) => ({ id, name })), warnings: [...new Set(warnings)] };
+    return { trips: out, legs: [...legCache.values()], legCache, missing: [...missing].map(([id, name]) => ({ id, name })), unmapped: [...unmapped], warnings: [...new Set(warnings)] };
   }
 
   // t: minutes into the selected day (Eastern). runsOn(trip, daysBack) says if the run that left `daysBack` days ago operates.
