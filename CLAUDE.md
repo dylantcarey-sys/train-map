@@ -27,7 +27,7 @@ Dylan's personal project: historic passenger timetables (starting with the April
 4. Before publishing, read `presence/desk` with ArtifactData (get). If `dialogOpen` is true and `at` is within the last 2 hours, Dylan has a pop-up open: don't publish (or write data); tell him it's ready and wait until he says go or the flag clears. Building and testing locally is always fine.
 5. Publish `desk/dist/timetable-desk.html` with the Artifact tool to the Desk's URL: https://claude.ai/artifact/5Q5YhkF8LaqtskkSX1gTBe (keep its capabilities: db, downloads, user).
 6. Commit the source and the built file together.
-7. Assume Dylan has merged each PR once it's opened (Dec 21): start every change on a fresh branch from `origin/main`, never add commits to a branch whose PR is already open.
+7. Merge your own PRs (Dylan, Dec 23): start every change on a fresh branch from `origin/main`, open the PR, test, then merge it yourself (`gh api -X PUT repos/dylantcarey-sys/train-map/pulls/N/merge -f merge_method=merge`), so `main` is always current and Dylan never has to go into GitHub. Never add commits to a branch whose PR is already open.
 
 ## Changing the map
 
@@ -167,4 +167,4 @@ Stored in the artifact's database (edit with the ArtifactData tool, same URL). O
 - Data fixed Dec 23: Nov 1970 GTW Table 19 Michigan rows set to CT like Table 21's, and Table 21's Detroit row too (GTW 158 ran a day long); Nov 1970 PRSL 350/363's second Ocean City (51st Street) printing marked Table only (the table notes call it unclear); SP 1/2 San Francisco on SCL condensed Table K marked Table only, both guides (a connection printed in the Sunset's column). April 1971 GTW 158's Michigan times stay as printed: the map's ♆ rule puts them right, only the Desk's day count reads a day there.
 - Signs over a column (Dylan, Dec 23): a sign printed at the head of a column for the whole run (⊙ ◆ ☽ ▼ □ on NH Table 9) is the column's `headMark` on a train's table entry (`tables[T].headMark`), set in the table view's column dialog (✎ → Signs over the column); shown above the heading and counted in the signs line. Not put on the first stop any more. Nov 1968 NH Table 9 (New York to New Haven) has them all.
 - NH Table 9 (Nov 1968, page 50) connections in other trains' columns (Dec 23): 412 in 362's and (repeat) 202's columns; 362 repeat in 202's column (● cells, from Darien); 410 in 176's (a); 414 and PC 428 in 354's (# Hartford/Springfield, y Boston); 64 repeat in 6's (#); 50 repeat in 22's (b); 428 in 28's (♮); 422 in 34's (#); PC placeholder `ph58pc9a` (Boston y 9:15 p.m.) in 58's. Spl. (Jan 1 only) is `jtq6k9j3`; its two 4:23s are printed on the Southport/Fairfield rows but Table 5 has them at Bridgeport, so they're entered at Bridgeport.
-
+- Holiday-only specials (Dylan, Dec 23): trains that run only on a holiday (NH Spl., Wednesday January 1 only) aren't entered: holidays aren't handled anywhere. The Nov 1968 NH Spl. record was deleted from Tables 5 and 9.
