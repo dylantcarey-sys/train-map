@@ -504,8 +504,9 @@ const MapCore = (() => {
   }
   // t: minutes into the selected day (Eastern). runsOn(trip, daysBack) says if the run that left `daysBack` days ago operates.
   // opts.depDay(back): weekday that run left (for stop days); opts.span: metres either side used to smooth the heading
+  // opts.backs: which runs to look at (default: today's and those that left up to three days before)
   function positionAt(trip, t, runsOn = () => true, opts = {}) {
-    for (const back of [0, 1, 2]) {
+    for (const back of opts.backs || [0, 1, 2, 3]) {
       const tt = t + back * 1440;
       if (tt < trip.start - 0.01 || tt > trip.end + 0.01) continue;
       if (!runsOn(trip, back)) continue;
@@ -529,6 +530,10 @@ const MapCore = (() => {
       }
     }
     return null;
+  }
+  // every run of the train under way at once (Dylan, Dec 23: No. 25 left Chicago again while yesterday's 25 was still past Bismarck)
+  function positionsAt(trip, t, runsOn = () => true, opts = {}) {
+    const out = []; for (const b of [0, 1, 2, 3]) { const p = positionAt(trip, t, runsOn, { ...opts, backs: [b] }); if (p) out.push(p); } return out;
   }
   function atStation(trip, idx, back = 0) {
     const s = trip.stops[idx], L = trip.legs[Math.min(idx, trip.legs.length - 1)];
@@ -617,6 +622,6 @@ const MapCore = (() => {
     }
     return { rows, source, trains: groups.size, range: gtfsRange(t), feedVersion: fi?.feed_version || "" };
   }
-  return { lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
+  return { positionsAt, lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
 })();
 if (typeof module !== "undefined") module.exports = MapCore;
