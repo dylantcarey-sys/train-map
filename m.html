@@ -721,8 +721,9 @@ const MapCore = (() => {
   }
   // t: minutes into the selected day (Eastern). runsOn(trip, daysBack) says if the run that left `daysBack` days ago operates.
   // opts.depDay(back): weekday that run left (for stop days); opts.span: metres either side used to smooth the heading
+  // opts.backs: which runs to look at (default: today's and those that left up to three days before)
   function positionAt(trip, t, runsOn = () => true, opts = {}) {
-    for (const back of [0, 1, 2]) {
+    for (const back of opts.backs || [0, 1, 2, 3]) {
       const tt = t + back * 1440;
       if (tt < trip.start - 0.01 || tt > trip.end + 0.01) continue;
       if (!runsOn(trip, back)) continue;
@@ -746,6 +747,10 @@ const MapCore = (() => {
       }
     }
     return null;
+  }
+  // every run of the train under way at once (Dylan, Dec 23: No. 25 left Chicago again while yesterday's 25 was still past Bismarck)
+  function positionsAt(trip, t, runsOn = () => true, opts = {}) {
+    const out = []; for (const b of [0, 1, 2, 3]) { const p = positionAt(trip, t, runsOn, { ...opts, backs: [b] }); if (p) out.push(p); } return out;
   }
   function atStation(trip, idx, back = 0) {
     const s = trip.stops[idx], L = trip.legs[Math.min(idx, trip.legs.length - 1)];
@@ -834,7 +839,7 @@ const MapCore = (() => {
     }
     return { rows, source, trains: groups.size, range: gtfsRange(t), feedVersion: fi?.feed_version || "" };
   }
-  return { lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
+  return { positionsAt, lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
 })();
 if (typeof module !== "undefined") module.exports = MapCore;
 
@@ -1172,6 +1177,19 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   const isMixed = t => (t.tags || []).some(x => /^mixed/i.test(x));
   const mixedSymbol = (color, sel) => ({ type: "simple-marker", style: "circle", size: sel ? 12 : 9, color: [255, 255, 255, 0.85], outline: { color: [...hexRGB(color), 1], width: sel ? 3 : 2 } });
   const trainSymbol = (color, angle, sel) => ({ type: "picture-marker", url: locoURL(color, sel), width: sel ? 10.5 : 8.25, height: sel ? 21 : 16.5, angle });
+  // the other runs of a train under way at the same time: extra symbols, made as needed
+  function drawExtra(o, ps, showL) {
+    o.extra ||= [];
+    while (o.extra.length < ps.length) { const k = o.extra.length + 1;
+      const g = new Graphic({ geometry: null, symbol: isMixed(o.t) ? mixedSymbol(o.color) : trainSymbol(o.color, 0), attributes: { key: o.t.key, run: k } });
+      const l = new Graphic({ geometry: null, symbol: { type: "text", text: o.t.no, color: o.color, haloColor: "white", haloSize: 1.6, yoffset: 12, font: { size: 9.5, weight: "bold" } } });
+      trainsLayer.add(g); labelsLayer.add(l); o.extra.push({ g, l, angle: null, back: null }); }
+    o.extra.forEach((x, i) => { const q = ps[i];
+      if (!q) { if (x.g.geometry) { x.g.geometry = null; x.l.geometry = null; } return; }
+      const pt = new Point({ x: q.x, y: q.y, spatialReference: WM }); x.back = q.back;
+      x.g.geometry = pt; x.l.geometry = showL && (view.scale || 0) < TRAIN_LABEL_SCALE ? pt : null;
+      if (x.angle === null || Math.abs(q.angle - x.angle) > 3) { x.angle = q.angle; x.g.symbol = isMixed(o.t) ? mixedSymbol(o.color, false) : trainSymbol(o.color, q.angle, false); } });
+  }
   function makeTrainGraphics() {
     trainsLayer.removeAll(); labelsLayer.removeAll(); S.graphics.clear();
     for (const t of S.trips) {
@@ -1186,7 +1204,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   // does this train run on the chosen day (any of its runs touching the day)?
   // the run that left `back` days before the map's date: weekly days, alternate-day service and one-off dates all count
   const runsBack = (t, back) => S.day === "all" || C.runsOnDate(t, C.addDays(S.date, -back));
-  const runsToday = t => S.day === "all" || [0, 1, 2].some(b => runsBack(t, b) && t.end - b * 1440 >= 0 && t.start - b * 1440 < 1440);
+  const runsToday = t => S.day === "all" || [0, 1, 2, 3].some(b => runsBack(t, b) && t.end - b * 1440 >= 0 && t.start - b * 1440 < 1440);
   // weekday a run left (for stops that are only made some days); with "any day" every stop counts
   const posOpts = () => ({ depDay: S.day === "all" ? null : back => C.weekdayOf(C.addDays(S.date, -back)), span: (view.resolution || 100) * 14 });
   // ---------- links between trains: through cars (cars run on) and connections (passengers change) ----------
@@ -1278,8 +1296,11 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     for (const o of S.graphics.values()) {
       let vis = $("onlySel").checked && S.focus ? S.focus.all.has(o.t) : !S.rrOff.has(o.t.rr) && usesLine(o.t);
       if (vis && box && o.t.key !== S.selected) { const b = tripBox(o.t); if (b[2] < box[0] || b[0] > box[2] || b[3] < box[1] || b[1] > box[3]) vis = false; }
-      const p = vis ? C.positionAt(o.t, S.t, runsBack, po) : null;
-      o.pos = p;
+      // every run under way is drawn (a cross-country train leaves again before yesterday's run arrives); the details box and
+      // the selected symbol follow the run that was picked (followBack), else the newest
+      const ps = vis ? C.positionsAt(o.t, S.t, runsBack, po) : [];
+      const p = ps.find(q => q.back === o.followBack) || ps[0] || null;
+      o.pos = p; drawExtra(o, ps.filter(q => q !== p), showL); running += Math.max(0, ps.length - 1);
       // on the stretch a split train's sections share, only the leading section is drawn
       const hide = p && !o.t.lead && onShared(o.t, p) && o.t.family.some(f => f.lead && C.positionAt(f, S.t, runsBack, po));
       if (!p || hide) { if (o.g.geometry) { o.g.geometry = null; o.l.geometry = null; } if (p) running++; continue; }
@@ -1339,7 +1360,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   view.on("click", async e => {
     const hit = await view.hitTest(e, { include: [trainsLayer] });
     const g = hit.results.find(r => r.graphic?.attributes?.key !== undefined);
-    if (g) { view.closePopup?.(); select(g.graphic.attributes.key, false); }
+    if (g) { view.closePopup?.(); const o = S.graphics.get(g.graphic.attributes.key), run = g.graphic.attributes.run; if (o) o.followBack = run ? o.extra?.[run - 1]?.back ?? null : o.pos?.back ?? null; select(g.graphic.attributes.key, false); }
     else view.openPopup?.({ location: e.mapPoint, fetchFeatures: true });
   });
 
