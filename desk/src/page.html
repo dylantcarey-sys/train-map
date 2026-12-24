@@ -673,7 +673,7 @@ window.__deskHook = () => ({ combinedRunHTML, trainDoc, columnDialog, carryTrain
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
 const FREQ = ["Daily", "Daily except Sunday", "Daily except Saturday", "Daily except Monday", "Monday through Friday", "Sunday only", "Saturday only", "Saturday and Sunday only"];
-const TZS = ["AT", "ET", "CT", "MT", "PT", "AHT"];
+const TZS = ["AT", "ET", "CT", "MT", "PT", "YT", "AHT"];
 const BASIS = ["Standard time", "War Time (1942–45)", "Daylight saving time", "Not stated"];
 const STATUS = [["created", "Not started"], ["adding", "In progress"], ["added", "Needs checking"], ["complete", "Done"]];
 const PROG_OF_STATUS = { created: "", adding: "working", added: "check", complete: "done" }, STATUS_OF_PROG = { "": "created", working: "adding", check: "added", done: "complete" };
@@ -927,8 +927,30 @@ async function loadStations() {
     } catch (e) { console.warn(e); }
   }
   if (!rows) { rows = await (await fetch("stations.json")).json(); S.stationSource = "CSV export of your ArcGIS layer, 30 Sep 2026"; }
-  S.baseRows = rows; rebuildStations(); render();
+  S.baseRows = rows; await loadTzHistory(); rebuildStations(); render();
 }
+// station zone history (Station_TZ_History, Dec 24): only the periods that differ from the station's TZ field,
+// stored like the station list (stationtz/current + chunks); S.tzHist: StationID -> [{tz, from, to, basis, confidence}]
+async function loadTzHistory() {
+  const rows = [];
+  if (S.db) try {
+    const meta = await S.db.doc("stationtz/current").get();
+    if (meta.exists) { const m = meta.data(); S.tzHistMeta = m; for (let i = 0; i < (m.chunks || 0); i++) { const c = await S.db.doc(`stationtz/current/chunks/c${i}`).get(); if (c.exists) rows.push(...c.data().rows); } }
+  } catch (e) { console.warn(e); }
+  setTzHistory(rows);
+}
+function setTzHistory(rows) {
+  const m = new Map();
+  for (const [id, tz, from, to, basis, confidence] of rows || []) { if (!m.has(id)) m.set(id, []); m.get(id).push({ tz, from: from || "", to: to || "", basis: basis || "", confidence: confidence || "" }); }
+  S.tzHist = m;
+}
+// the source date a tables map belongs to (registered where a source's tables are loaded); else the open source's
+const TABLES_DATE = new WeakMap();
+const srcDateOf = tables => (tables && TABLES_DATE.get(tables)) || curSource()?.date || "";
+// the one place a stop's zone is worked out: the table row's own zone, then the history period covering the source's
+// date (ValidFrom <= date < ValidTo), then the station's TZ
+const tzPeriod = (stationId, isoDate) => S.tzHist?.size ? Core.histPeriod(S.tzHist.get(stationId), isoDate) : null;
+const zoneFor = (stationId, rowTz, isoDate) => rowTz || tzPeriod(stationId, isoDate)?.tz || S.stById.get(stationId)?.tz || "";
 // the station list plus stations added by hand (temporary NEW-#### ids, flagged for the shapefile)
 const rowSid = r => typeof r[0] === "string" ? r[0] : Core.stationId(r[0]);
 function rebuildStations() {
@@ -1582,7 +1604,7 @@ const tableById = id => S.tables.find(x => x.id === id);
 // a table row can carry its own zone (Dodge City: Central arriving from Chicago, Mountain going west), ahead of the station's
 const rowTzCache = new WeakMap();
 const rowTzOf = (s, tables) => { if (!s.rid) return ""; const tb = tables ? tables.get(s.tableId) : tableById(s.tableId); if (!tb?.rows) return ""; let m = rowTzCache.get(tb); if (!m) { m = new Map(tb.rows.filter(r => r.tz).map(r => [r.rid, r.tz])); rowTzCache.set(tb, m); } return m.get(s.rid) || ""; };
-const stopTz = (s, tables) => s.tz || rowTzOf(s, tables) || S.stById.get(s.stationId)?.tz || (tables ? tables.get(s.tableId) : tableById(s.tableId))?.tz || "ET";
+const stopTz = (s, tables) => s.tz || zoneFor(s.stationId, rowTzOf(s, tables), srcDateOf(tables)) || (tables ? tables.get(s.tableId) : tableById(s.tableId))?.tz || "ET";
 // which table's times control when two tables print different times for one stop: the more recently dated table
 // (both dated), else a numbered table over a condensed one; otherwise the table placed first keeps its times
 const tablePrefer = tables => (ka, kb) => {
@@ -2084,7 +2106,7 @@ const lvKind = new Map(), bothSet = new Set();
 const newStop = () => ({ rid: "", stationId: "", arr: "", dep: "", single: false, tz: "", days: "", mark: "", miles: "", notes: "", tableId: S.tableId });
 function stopRow(s, i, eff, t, extra, secs) {
   const st = S.stById.get(s.stationId);
-  const autoTz = (s.tableId === t.id && rowTzOf(s)) || st?.tz || t.tz || "";
+  const autoTz = zoneFor(s.stationId, s.tableId === t.id ? rowTzOf(s) : "", srcDateOf()) || t.tz || "";
   const arr = s.pass ? "" : (eff.arr || ""), dep = s.pass ? "" : (eff.dep || "");
   const mk = s.mark || "", markOn = dep ? "dep" : "arr";
   const mean = markMeaning(t, mk);
@@ -2201,7 +2223,7 @@ function wireStopTable(id) {
   });
 }
 function renderRowTz(tr, st) {
-  const t = curTable(); const sel = tr.querySelector('[data-k="tz"]'); const auto = (st.tableId === t?.id && rowTzOf(st)) || S.stById.get(st.stationId)?.tz || t?.tz || "";
+  const t = curTable(); const sel = tr.querySelector('[data-k="tz"]'); const auto = zoneFor(st.stationId, st.tableId === t?.id ? rowTzOf(st) : "", srcDateOf()) || t?.tz || "";
   sel.options[0].textContent = auto ? auto + " auto" : "?";
   sel.classList.toggle("need", !st.tz && !auto); sel.classList.toggle("tz-auto", !st.tz);
 }
@@ -3962,7 +3984,7 @@ async function allTrainsForExport(only) {
   const out = [];
   for (const src of [...S.sources].filter(s => !only || only.includes(s.id)).sort((a, b) => (a.date || "").localeCompare(b.date || ""))) {
     const [tq, rq] = await Promise.all([S.db.collection(`sources/${src.id}/tables`).get(), S.db.collection(`sources/${src.id}/trains`).get()]);
-    const tables = new Map(tq.docs.map(d => [d.id, { id: d.id, ...d.data() }]));
+    const tables = new Map(tq.docs.map(d => [d.id, { id: d.id, ...d.data() }])); TABLES_DATE.set(tables, src.date || "");
     for (const d of rq.docs) {
       const tr = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : normTrain({ id: d.id, ...d.data() });
       if (tr.placeholder && !tr.trainNo && !tr.unnumbered) continue;   // unnumbered placeholders stay in the Desk until they are matched to a real train
@@ -4177,6 +4199,11 @@ $("btnStations").onclick = () => {
     <label class="f"><span>Station CSV</span><input type="file" id="dFile" accept=".csv,text/csv"></label>
     <p class="small" id="dFileInfo"></p>
     <label class="row small" style="gap:6px"><input type="checkbox" id="dSwapTemp" checked> Swap in the stations added here whose TempID is in the file (all at once)</label>
+  </fieldset>
+  <fieldset><legend>Time-zone history</legend>
+    <p class="small muted" style="margin:0 0 6px">The <b>Station_TZ_History</b> table exported as CSV (StationID, TZ, ValidFrom, ValidTo, Basis, Confidence): only the periods when a station's zone differed from its TZ field. A stop takes its table row's own zone first, then the period covering the guide's date, then the station's zone. ${S.tzHist?.size ? `Now: ${[...S.tzHist.values()].reduce((n, l) => n + l.length, 0).toLocaleString()} periods for ${S.tzHist.size.toLocaleString()} stations${S.tzHistMeta ? `, imported ${esc(S.tzHistMeta.importedOn || "")} from ${esc(S.tzHistMeta.fileName || "")}` : ""}.` : "None loaded yet."}</p>
+    <div class="row" style="gap:6px"><input type="file" id="dTzFile" accept=".csv,text/csv"><button type="button" id="dTzLoad" class="small-btn">Load zone history</button></div>
+    <p class="small" id="dTzInfo"></p>
   </fieldset>`, "Replace station list", async () => {
   const f = $("dFile").files[0]; if (!f) return "Choose a CSV file to replace the list, or press Cancel.";
   let rows; try { rows = Core.stationsFromCSV(await f.text()); } catch (e) { return e.message; }
@@ -4194,6 +4221,19 @@ $("btnStations").onclick = () => {
     if (map.size) { notice(`Swapping in ${map.size} stations by TempID…`); try { const n = await remapMany(map); notice(`Swapped in ${map.size} stations by TempID (${n} records changed). ${(S.newStations || []).length} still added here.`); } catch (e) { notice("The TempID swap stopped partway: " + (e?.message || e?.code) + ". Load the file again to finish it."); } }
     else notice("No TempIDs in the file matched the stations added here.");
   }
+  });
+  $("dTzLoad")?.addEventListener("click", async () => {
+    const f = $("dTzFile").files[0], info = $("dTzInfo"); if (!f) { info.textContent = "Choose the zone-history CSV first."; return; }
+    let rows; try { rows = Core.tzHistoryFromCSV(await f.text()); } catch (e) { info.textContent = e.message; return; }
+    const bad = rows.filter(r => !(r[1] in Core.TZ_OFF)); if (bad.length) { info.textContent = `Unknown zone codes: ${[...new Set(bad.map(r => r[1]))].join(", ")}. Nothing was saved.`; return; }
+    const unknown = rows.filter(r => !S.stById.has(r[0])).length;
+    try {
+      const size = 600, n = Math.ceil(rows.length / size);
+      for (let i = 0; i < n; i++) await S.db.doc(`stationtz/current/chunks/c${i}`).set({ rows: rows.slice(i * size, (i + 1) * size) });
+      await S.db.doc("stationtz/current").set({ chunks: n, count: rows.length, fileName: f.name, importedOn: new Date().toISOString().slice(0, 10) });
+    } catch (e) { info.textContent = "Couldn't save the zone history: " + (e?.message || e?.code); return; }
+    await loadTzHistory(); render();
+    info.textContent = `Loaded ${rows.length} periods for ${S.tzHist.size} stations.${unknown ? ` ${unknown} name a station not in the list.` : ""}`;
   });
   $("dExportNew")?.addEventListener("click", () => exportNewStations());
   $("dExportNew1")?.addEventListener("click", () => exportNewStations(1));
@@ -6656,8 +6696,15 @@ async function renderHome() {
   if (!resume.length) resume.push(`<div class="item"><b>Nothing open yet</b><span class="small">Pick a source below and add its first table.</span></div>`);
   // needs attention
   const attn = [];
-  for (const d of data) { const tm = new Map(d.tables.map(t => [t.id, t]));
+  for (const d of data) { const tm = new Map(d.tables.map(t => [t.id, t])); TABLES_DATE.set(tm, d.src.date || "");
     for (const tr of d.trains.filter(t => !t.copyOf && !futureRR(t, d.tables))) for (const is of trainIssues(tr, tm).filter(is => !(tr.knownIssues || {})[`check|${is.table}|${is.text}`])) attn.push(`<li><button class="linkish" data-go='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id, mode: "train" }))}'>${trL(tr)}</button> <span class="small muted">${esc(tm.get(is.table) ? `${tm.get(is.table).rr} ${tlab(tm.get(is.table))}` : "")}${data.filter(x => x.tables.length).length > 1 ? " · " + esc(d.src.name) : ""}</span> — ${esc(is.text)}${is.fix === "estimate" ? ` <button class="small-btn" data-est='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id }))}' title="These stations are printed with no time: the map places the train there at the average speed between the timed stops either side, with a one-minute stop">No time printed: estimate them</button>` : ""}${is.fix === "reverse" ? ` <button class="small-btn" data-rev='${esc(JSON.stringify({ source: d.src.id, table: is.table, train: tr.id }))}'>Put stops in time order</button>` : ""}</li>`); }
+  // stations in the open guide whose zone-history period for its date is of low confidence (Dec 24): check the Guide's printed zone
+  if (S.tzHist?.size) for (const d of data.filter(x => x.src.id === S.sourceId)) {
+    const low = new Map();
+    for (const tr of d.trains) for (const st of tr.stops || []) { const p = st.stationId && !low.has(st.stationId) && tzPeriod(st.stationId, d.src.date); if (p && p.confidence === "low") low.set(st.stationId, p); }
+    if (low.size) { const list = [...low].slice(0, 12).map(([id, p]) => `${esc(S.stById.get(id)?.label || id)} <span class="muted">(${esc(p.tz)}${p.basis ? ", " + esc(p.basis) : ""})</span>`).join("; ");
+      attn.unshift(`<li>${low.size} station${low.size === 1 ? "" : "s"} in this guide ${low.size === 1 ? "takes" : "take"} a zone from a low-confidence history period: ${list}${low.size > 12 ? "; …" : ""}. Check the zone the Guide prints; a table row's own zone overrides it.</li>`); }
+  }
   // a table whose page isn't among its railroad's pages in that guide (Dylan, Nov 27: copied tables keep landing on the wrong page)
   for (const d of data) for (const t of d.tables) { const r = S.rrByAbbrev?.get(t.rr), pr = r && rrPageRange(d.src.id, r), pg = String(t.page || "").match(/\d+/);
     if (!pr) continue;

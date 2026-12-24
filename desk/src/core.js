@@ -253,6 +253,30 @@ const Core = (() => {
   }
 
 
+  // -> zone-history rows [StationID, TZ, from, to, basis, confidence] from a Station_TZ_History CSV export (Dec 24):
+  // only the periods that differ from the station's TZ field; from inclusive, to exclusive, blank = open; dates as ISO
+  function isoDay(v) {
+    v = String(v || "").trim(); if (!v) return "";
+    let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
+    m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return `${m[3]}-${pad(+m[1])}-${pad(+m[2])}`;   // ArcGIS exports M/D/YYYY h:mm:ss AM
+    const d = new Date(v); return isNaN(d) ? "" : d.toISOString().slice(0, 10);
+  }
+  function tzHistoryFromCSV(text) {
+    const rows = parseCSV(text); if (rows.length < 2) throw new Error("The file has no rows");
+    const h = rows[0].map(x => x.trim().toLowerCase().replace(/[\s_]/g, ""));
+    const col = (...names) => { for (const n of names) { const i = h.indexOf(n.toLowerCase()); if (i >= 0) return i; } return -1; };
+    const iId = col("StationID", "Station"), iTz = col("TZ", "TimeZone", "Zone"), iFrom = col("ValidFrom", "From"), iTo = col("ValidTo", "To", "Until"), iBasis = col("Basis"), iConf = col("Confidence");
+    if (iId < 0 || iTz < 0) throw new Error("The file needs StationID and TZ columns");
+    return rows.slice(1).map(r => {
+      let id = (r[iId] || "").trim(); if (/^\d+$/.test(id)) id = stationId(+id);
+      let tz = (r[iTz] || "").trim().toUpperCase(); if (tz === "HT") tz = "AHT";
+      const g = i => i >= 0 ? (r[i] || "").trim() : "";
+      return [id, tz, isoDay(g(iFrom)), isoDay(g(iTo)), g(iBasis), g(iConf).toLowerCase()];
+    }).filter(r => r[0] && r[1]);
+  }
+  // the period of a station's zone history covering an ISO date (from <= date < to), or null
+  const histPeriod = (list, iso) => (list && iso) ? list.find(p => (!p.from || p.from <= iso) && (!p.to || iso < p.to)) || null : null;
+
   // ----- one train across several tables -----
   const toMin = hhmm => hhmm ? (+hhmm.slice(0, 2)) * 60 + (+hhmm.slice(3, 5)) : null;
   // raw sort time of a stop as entered (a single printed time is a leaving time)
@@ -391,7 +415,7 @@ const Core = (() => {
   // For each stop: which day of the run (1 = the day the train starts) its arrival and departure fall on,
   // and minutes since the train left its first stop. Uses Eastern time internally so zone changes don't
   // look like midnight; a time earlier than the one before it means the train ran past midnight.
-  const TZ_OFF = { AT: -60, ET: 0, CT: 60, MT: 120, PT: 180, AHT: 300, HT: 300 };   // AHT: Alaska-Hawaii standard (UTC-10)
+  const TZ_OFF = { AT: -60, ET: 0, CT: 60, MT: 120, PT: 180, YT: 240, AHT: 300, HT: 300 };   // YT: Yukon standard (UTC-9, Whitehorse before Feb 1966); AHT: Alaska-Hawaii standard (UTC-10)
   // tzOf(i, "arr" | "dep"): the zone of that one time (a stop's arrival and departure can be in different zones)
   function dayClock(times, tzOf) {
     let prev = null, add = 0, start = null; const out = [];
@@ -475,6 +499,6 @@ const Core = (() => {
     if (/weekdays?/.test(s)) return 5;
     const n = named(s); return n.length || 7;
   }
-  return { daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
+  return { daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, tzHistoryFromCSV, histPeriod, isoDay, trainNoSort, MON_SHORT };
 })();
 if (typeof module !== "undefined") module.exports = Core;
