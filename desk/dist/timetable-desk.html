@@ -4263,6 +4263,7 @@ function addSeveralStep2(items) {
     <div class="pick-list">${stubs.map(e => { const st = stopsElsewhere(e), a = st[0], z = st[st.length - 1]; return `<div class="pick-row" style="align-items:center"><select data-stubno="${esc(e.id)}" aria-label="Train number for this leg" style="flex:0 0 auto;width:auto"><option value="">Not one of these</option>${numOpts.map(o => `<option value="${o.v}">${esc(o.label)}</option>`).join("")}</select><span class="pick-st"><b>${esc(e.trainName || "(no name)")}</b>${e.description ? ` <span class="muted">${esc(e.description)}</span>` : ""}</span><span class="pick-t">${a && z ? `${esc(stName(a.stationId))} → ${esc(stName(z.stationId))}` : ""}</span></div>`; }).join("")}</div></details>` : ""}
     <fieldset style="margin-top:10px"><legend>What to add</legend>
       <label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="trains" ${anyExisting ? "checked" : ""}> The trains, with the stations and times of those already entered</label>
+      <label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="here"> The trains, with their times at stations already on this table only (no new station rows)</label>
       <label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="numbers" ${anyExisting ? "" : "checked"}> Only the train numbers (blank columns)</label>
       <label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="stations"> Only the stations (as rows; no trains added)</label>
     </fieldset>
@@ -4280,7 +4281,7 @@ function addSeveralStep2(items) {
       const n = insertRowsInOrder(order, P);
       notice(n ? `Added ${n} station row${n === 1 ? "" : "s"}.` : "Those stations are all on this table already."); if (S.mode !== "grid") setMode("grid"); render(); return;
     }
-    const withStops = mode === "trains";
+    const withStops = mode === "trains" || mode === "here", hereOnly = mode === "here";   // "here": times at this table's own rows, no rows added (Dylan, Dec 24)
     let last = trainsInTable().slice(-1)[0], ord = Math.max(Date.now(), last ? ordT(last) + 1 : 0);
     const useIds = [], newIds = [];
     const dupKind = $("dSevDup")?.value || "";
@@ -4334,7 +4335,8 @@ function addSeveralStep2(items) {
     for (const [i, x] of dupHere.entries()) { if (!isOn(x)) continue; const legs = stubFor.get("h" + i) || []; if (!legs.length) continue; const tgt = hereOf(x); if (!tgt) continue; fold(tgt.id, legs); useIds.push(tgt.id); }
     let rowsAdded = 0, filled = 0;
     const secById = new Map(); if ([...add, ...dupHere].some(x => x.sec)) for (const x of [...add, ...dupHere]) { const id = idOfItem(x) || (x.kind === "here" ? hereOf(x)?.id : null); if (id && x.sec != null) secById.set(id, x.sec); }
-    if (withStops && useIds.length) {
+    if (withStops && useIds.length && hereOnly) { for (const id of useIds) filled += fillFromRows(id, null, secById.get(id)).added; }
+    else if (withStops && useIds.length) {
       if (secById.size) {   // a table written in halves ("----"): each half's station rows come from its own trains, in their order (the second half is started if needed)
         for (const k of [...new Set(useIds.map(id => secById.get(id) || 0))].sort((a, b) => a - b)) {
           const idsK = useIds.filter(id => (secById.get(id) || 0) === k); let ord = mergedStations(idsK).map(e => e.sid);
@@ -4381,7 +4383,7 @@ function addSeveralStep2(items) {
   let firstDraw = true;
   const draw = () => {
     const mode = document.querySelector('input[name="dSevMode"]:checked')?.value;
-    $("dSevStWrap").hidden = mode === "numbers";
+    $("dSevStWrap").hidden = mode === "numbers" || mode === "here";
     const keep = new Map([...box.querySelectorAll("[data-stpick]")].map(c => [c.value, c.checked]));
     const list = mergedStations([...chosenExisting().filter(Boolean), ...stubIds(), ...hereIds()]);
     box.innerHTML = list.map(e => `<label class="pick-row pick4"><input type="checkbox" data-stpick value="${esc(e.sid)}" ${keep.has(e.sid) ? (keep.get(e.sid) ? "checked" : "") : "checked"}><span class="pick-st">${esc(stName(e.sid))}${e.onTable ? ' <span class="muted small">· on this table</span>' : ""}</span><span class="pick-t">${esc([...e.trains].length > 2 ? [...e.trains].length + " trains" : [...e.trains].join(", "))}${e.times.length === 1 ? " " + esc(e.times[0]) : ""}</span>${below(e.sid)}</label>`).join("") || `<p class="small muted">None of these trains has stations entered yet${mode === "trains" ? "; they'll come in as blank columns" : ""}.</p>`;
