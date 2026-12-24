@@ -3,7 +3,7 @@ const MapCore = (() => {
   const R = 6378137;
   const toMerc = ([lon, lat]) => { const la = Math.max(Math.min(lat, 85.05112878), -85.05112878); return [R * lon * Math.PI / 180, R * Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360))]; };
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const TZ_OFF = { AT: -60, ET: 0, CT: 60, MT: 120, PT: 180, AHT: 300, HT: 300 };   // AHT: Alaska-Hawaii standard (UTC-10). minutes to add to local time to get Eastern
+  const TZ_OFF = { AT: -60, ET: 0, CT: 60, MT: 120, PT: 180, YT: 240, AHT: 300, HT: 300 };   // YT: Yukon standard (UTC-9, before 1966); AHT: Alaska-Hawaii standard (UTC-10). minutes to add to local time to get Eastern
   const toMin = s => { const m = String(s || "").match(/^(\d{1,2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : null; };
   const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
