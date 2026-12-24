@@ -154,8 +154,9 @@ table.sheet td select[data-k="days"] { width: 150px; }
 /* grid view */
 table.grid th.tr { text-align: center; min-width: 124px; padding: 3px 3px; }
 table.grid th.tr input { width: 64px; text-align: center; font-family: var(--font-display); font-weight: 700; font-size: 14px; padding: 2px 4px; }
-table.grid th.tr input.tname, table.grid th.tr select.tname, table.grid th.tr select.tfreq { display: block; width: 116px; margin: 2px auto 0; font-family: var(--font-body, inherit); font-weight: 400; font-size: 11.5px; padding: 1px 3px; text-transform: none; letter-spacing: 0; color: var(--ink); text-align: center; }
+table.grid th.tr input.tname, table.grid th.tr input.thm, table.grid th.tr select.tname, table.grid th.tr select.tfreq { display: block; width: 116px; margin: 2px auto 0; font-family: var(--font-body, inherit); font-weight: 400; font-size: 11.5px; padding: 1px 3px; text-transform: none; letter-spacing: 0; color: var(--ink); text-align: center; }
 table.grid th.tr .tname { font-style: italic; }
+table.grid th.tr input.thm { letter-spacing: 2px; }
 #gEqTable { font-size: 12px; }
 #gEqTable input, #gEqTable select { font-size: 12px; padding: 2px 4px; }
 #gEqTable td.geq-tr select { width: auto; max-width: 150px; font-weight: 600; }
@@ -2703,6 +2704,7 @@ function renderGrid(el, t) {
         ${(() => { const ns = (tr.names || []).map(n => (n.name || "").trim()).filter(Boolean); if (ns.length < 2 || tr.copyOf) return `<input class="tname" data-train="${esc(tr.id)}" data-k="tname" value="${esc(tr.trainName || "")}" placeholder="Name" autocomplete="off" aria-label="Train name" title="${esc((tr.names || []).length ? namesText(tr) + " (set on the train's page)" : tr.trainName || "Train name")}" ${(tr.names || []).length ? "readonly" : ""}>`;
           // a train with several names: pick the one this table's column prints (the train keeps all of them)
           const cur = mem(tr)?.shownName || ""; return `<select class="tname" data-train="${esc(tr.id)}" data-k="tshown" aria-label="Name this column prints" title="${esc(namesText(tr))}. Pick the name this table prints in this column; the train keeps all its names (set on the train's page).">${[["", ns.join(" / ")], ...ns.map(n => [n, n])].map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}${cur && !ns.includes(cur) ? `<option selected value="${esc(cur)}">${esc(cur)}</option>` : ""}</select>`; })()}
+        <input class="thm" data-train="${esc(tr.id)}" data-k="thm" value="${esc(mem(tr)?.headMark || "")}" placeholder="Signs" autocomplete="off" aria-label="Signs over this column" title="Signs printed at the head of this column for the whole run (e.g. ⊙ ◆), not for one station">
         ${freqSelect(tr.frequency || "Daily", false, `class="tfreq" data-train="${esc(tr.id)}" data-k="tfreq" aria-label="Days the train runs" title="${esc(tr.frequency || "Daily")}${tr.freqAuto ? " (set by the first stop's mark)" : ""}"`)}
         <button class="chip st-${tblStatus(tr)}" data-train="${esc(tr.id)}" data-k="status" title="${tblStatus(tr) === "complete" && openElsewhere(tr).length ? esc("Done on this table; still open on " + openElsewhere(tr).map(k => tlab(tableById(k))).join(", ")) : "Click to advance this train's status on this table"}">${tStatus(tr) === "future" ? stShort(tr) : statusShort[tblStatus(tr)] + (tblStatus(tr) === "complete" && openElsewhere(tr).length ? "*" : "")}</button>${tr.copyOf ? (tr.tags?.length ? `<div>${tagChips(tr)}</div>` : "") : `<button class="ghost tagbtn ${(tr.tags || []).includes("mixed") ? "set" : ""}" data-tagtgl="mixed" data-train="${esc(tr.id)}" title="${(tr.tags || []).includes("mixed") ? "Mixed train (passengers and freight). Click to clear." : "Mark as a mixed train: carried both passengers and freight"}">${(tr.tags || []).includes("mixed") ? "Mixed service" : "mixed?"}</button>`}
         <button class="ghost danger delcol" data-delcol="${esc(tr.id)}" title="Remove this train from the table" aria-label="Remove column">✕</button>
@@ -2849,6 +2851,8 @@ function renderGrid(el, t) {
     const inp = e.target;
     if (inp.dataset.k === "no") { edit(inp.dataset.train).trainNo = inp.value.trim(); renderTrainList(); return; }
     if (inp.dataset.k === "tname") { edit(inp.dataset.train).trainName = inp.value.trim(); inp.title = inp.value.trim(); renderTrainList(); return; }
+    // signs over the column for the whole run (Dylan, Dec 24: set here in the grid, where trains are entered)
+    if (inp.dataset.k === "thm") { const w = edit(inp.dataset.train), v = inp.value.trim(); w.tables ||= {}; w.tables[S.tableId] ||= {}; if (v) w.tables[S.tableId].headMark = v; else delete w.tables[S.tableId].headMark; return; }
     if (inp.classList.contains("cell")) { const p = Core.parseCell(inp.value); inp.classList.toggle("bad", !!p.error); inp.title = p.error || ""; }
   });
   g.addEventListener("change", e => {
