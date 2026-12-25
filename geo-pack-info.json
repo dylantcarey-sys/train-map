@@ -1,0 +1,53 @@
+{
+ "key": "geo|1798174124779|1798177800184",
+ "built": "2026-12-25T06:22:13.214Z",
+ "exported": "December 25, 2026",
+ "code": "ee2f36745a66",
+ "lines": 1455,
+ "stations": 5569,
+ "routes": 15289,
+ "shapes": 7771,
+ "bytes": 8743602,
+ "gzipBytes": 2717452,
+ "guides": [
+  {
+   "source": "Official Guide Nov 1968",
+   "sourceDate": "1968-11-01",
+   "file": "official-guide-nov-1968.json",
+   "trains": 135,
+   "bytes": 884376,
+   "gzipBytes": 70009
+  },
+  {
+   "source": "Delaware and Hudson timetable, June 14, 1970",
+   "sourceDate": "1970-06-14",
+   "file": "delaware-and-hudson-timetable-june-14-1970.json",
+   "trains": 12,
+   "bytes": 83084,
+   "gzipBytes": 12071
+  },
+  {
+   "source": "Official Guide Nov 1970",
+   "sourceDate": "1970-11-01",
+   "file": "official-guide-nov-1970.json",
+   "trains": 1377,
+   "bytes": 14525174,
+   "gzipBytes": 2043463
+  },
+  {
+   "source": "Official Guide Apr 1971",
+   "sourceDate": "1971-04-01",
+   "file": "official-guide-apr-1971.json",
+   "trains": 1358,
+   "bytes": 14389795,
+   "gzipBytes": 2022514
+  }
+ ],
+ "sources": [
+  "Official Guide Nov 1968: 135 trains, 216 route pieces (0 straight-line gaps, 0 stations not on the layer) in 5.0 s",
+  "Delaware and Hudson timetable, June 14, 1970: 12 trains, 47 route pieces (0 straight-line gaps, 0 stations not on the layer) in 0.5 s",
+  "Official Guide Nov 1970: 1377 trains, 7631 route pieces (0 straight-line gaps, 0 stations not on the layer) in 40.1 s",
+  "Official Guide Apr 1971: 1358 trains, 7442 route pieces (0 straight-line gaps, 0 stations not on the layer) in 41.0 s"
+ ],
+ "seconds": 94
+}
