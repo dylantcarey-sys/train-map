@@ -911,7 +911,8 @@ const Core = (() => {
     // tzOff.zone(stop) names a stop's zone; each merged time keeps the zone of the stop it came from (_arrTz/_depTz),
     // so a station where the zone changes (North Platte: in on Central time, out on Mountain) reads both right
     const zone = tzOff.zone || (() => "");
-    // tzOff.prefer(keyA, keyB): true when table B's times control over table A's (a newer table, or a numbered table over a condensed one)
+    // tzOff.prefer(keyA, keyB, stationId): true when table B's times control over table A's at that station
+    // (the table of the railroad whose track the station is on, then a newer table, then a numbered table over a condensed one)
     const prefer = tzOff.prefer || (() => false);
     // the controlling table's times replace the other's where they differ; the conflict is still reported, keeping the controlling times
     const takeOver = (m, b, t, key) => {
@@ -997,7 +998,7 @@ const Core = (() => {
           const differs = (f) => a[f] && b[f] && a[f] !== b[f] && (((toMin(a[f]) + tzOff(a) - toMin(b[f]) - tzOff(b)) % 1440) + 1440) % 1440 !== 0;
           if ((differs("arr") || differs("dep")) && !(one(b) && times(b).length === 1 && times(a).some(v => near(v, times(b)[0])))) {
             const old = { arr: a.arr, dep: a.dep, from: same.from[0] };
-            if (prefer(same.from[0], g.key)) { takeOver(same, b, t, g.key); conflicts.push({ stationId: b.stationId, keep: { arr: a.arr, dep: a.dep, from: g.key }, other: old }); }
+            if (prefer(same.from[0], g.key, b.stationId)) { takeOver(same, b, t, g.key); conflicts.push({ stationId: b.stationId, keep: { arr: a.arr, dep: a.dep, from: g.key }, other: old }); }
             else conflicts.push({ stationId: b.stationId, keep: old, other: { arr: b.arr, dep: b.dep, from: g.key } });
           }
           if (!a.arr && b.arr) a._arrTz = zone(b);
@@ -1014,7 +1015,7 @@ const Core = (() => {
         if (near && t != null && near.t != null && Math.abs(near.t - t) < 360) {
           if (x.s._k != null) (near.s._ks ||= []).push(x.s._k);
           const old = { arr: near.s.arr, dep: near.s.dep, from: near.from[0] };
-          if (prefer(near.from[0], g.key)) { takeOver(near, x.s, t, g.key); conflicts.push({ stationId: x.s.stationId, keep: { arr: near.s.arr, dep: near.s.dep, from: g.key }, other: old }); }
+          if (prefer(near.from[0], g.key, x.s.stationId)) { takeOver(near, x.s, t, g.key); conflicts.push({ stationId: x.s.stationId, keep: { arr: near.s.arr, dep: near.s.dep, from: g.key }, other: old }); }
           else conflicts.push({ stationId: x.s.stationId, keep: old, other: { arr: x.s.arr, dep: x.s.dep, from: g.key } });
           continue;
         }
@@ -2065,9 +2066,23 @@ const rowTzOf = (s, tables) => { if (!s.rid) return ""; const tb = tables ? tabl
 const stopTz = (s, tables) => s.tz || rowTzOf(s, tables) || S.stById.get(s.stationId)?.tz || (tables ? tables.get(s.tableId) : tableById(s.tableId))?.tz || "ET";
 // which table's times control when two tables print different times for one stop: the more recently dated table
 // (both dated), else a numbered table over a condensed one; otherwise the table placed first keeps its times
-const tablePrefer = tables => (ka, kb) => {
+// the railroad whose track a station is on (Dylan, Dec 24): when two tables disagree, that railroad's table controls
+// (the ONR table over CN Table 22 at Keyson and Connaught for ONR 186). Taken from the station's served-by column nearest the
+// tables' date, and only when it names a single railroad: at joint stations (union stations, 63rd Street) the other rules
+// decide, and a stop that should give way is marked Table only (PC 303's 63rd Street on PC Table 28).
+const homeRR = (sid, date) => {
+  const served = S.stById.get(sid)?.served; if (!served) return null;
+  const keys = Object.keys(served); if (!keys.length) return null;
+  const d = Date.parse((date || curSource()?.date || "1971-01-01").slice(0, 10));
+  const k = keys.sort((x, y) => Math.abs(Date.parse(x + "-01") - d) - Math.abs(Date.parse(y + "-01") - d))[0];
+  const list = String(served[k] || "").split(/\s*;\s*/).filter(Boolean);
+  return list.length === 1 ? list[0] : null;
+};
+const tablePrefer = tables => (ka, kb, sid) => {
   const a = (tables ? tables.get(ka) : tableById(ka)), b = (tables ? tables.get(kb) : tableById(kb));
   if (!a || !b) return false;
+  const home = sid ? homeRR(sid, a.tableDate || b.tableDate) : null;
+  if (home && (a.rr === home) !== (b.rr === home)) return b.rr === home;
   if (a.tableDate && b.tableDate && a.tableDate !== b.tableDate) return b.tableDate > a.tableDate;
   return !!a.condensed && !b.condensed;
 };
