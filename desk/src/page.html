@@ -1585,9 +1585,23 @@ const rowTzOf = (s, tables) => { if (!s.rid) return ""; const tb = tables ? tabl
 const stopTz = (s, tables) => s.tz || rowTzOf(s, tables) || S.stById.get(s.stationId)?.tz || (tables ? tables.get(s.tableId) : tableById(s.tableId))?.tz || "ET";
 // which table's times control when two tables print different times for one stop: the more recently dated table
 // (both dated), else a numbered table over a condensed one; otherwise the table placed first keeps its times
-const tablePrefer = tables => (ka, kb) => {
+// the railroad whose track a station is on (Dylan, Dec 24): when two tables disagree, that railroad's table controls
+// (the ONR table over CN Table 22 at Keyson and Connaught for ONR 186). Taken from the station's served-by column nearest the
+// tables' date, and only when it names a single railroad: at joint stations (union stations, 63rd Street) the other rules
+// decide, and a stop that should give way is marked Table only (PC 303's 63rd Street on PC Table 28).
+const homeRR = (sid, date) => {
+  const served = S.stById.get(sid)?.served; if (!served) return null;
+  const keys = Object.keys(served); if (!keys.length) return null;
+  const d = Date.parse((date || curSource()?.date || "1971-01-01").slice(0, 10));
+  const k = keys.sort((x, y) => Math.abs(Date.parse(x + "-01") - d) - Math.abs(Date.parse(y + "-01") - d))[0];
+  const list = String(served[k] || "").split(/\s*;\s*/).filter(Boolean);
+  return list.length === 1 ? list[0] : null;
+};
+const tablePrefer = tables => (ka, kb, sid) => {
   const a = (tables ? tables.get(ka) : tableById(ka)), b = (tables ? tables.get(kb) : tableById(kb));
   if (!a || !b) return false;
+  const home = sid ? homeRR(sid, a.tableDate || b.tableDate) : null;
+  if (home && (a.rr === home) !== (b.rr === home)) return b.rr === home;
   if (a.tableDate && b.tableDate && a.tableDate !== b.tableDate) return b.tableDate > a.tableDate;
   return !!a.condensed && !b.condensed;
 };
