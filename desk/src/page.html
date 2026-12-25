@@ -939,7 +939,7 @@ function rebuildStations() {
   S.stations = Core.buildIndex([...base, ...extra]);
   for (const st of S.stations) { st.isNew = st.id.startsWith("NEW-"); if (fx.has(st.id)) st.fixFlag = true; }
   S.stById = new Map(S.stations.map(s => [s.id, s]));
-  $("stationInfo").textContent = `${S.stations.length.toLocaleString()} stations` + ((S.newStations || []).length ? ` · ${S.newStations.length} added here` : "");
+  $("stationInfo").textContent = `${S.stations.length.toLocaleString()} stations` + ((S.newStations || []).filter(n => !n.keepOut).length ? ` · ${S.newStations.filter(n => !n.keepOut).length} added here` : "");
 }
 const stLabel = id => S.stById.get(id)?.label || (id ? id + " (not in station list)" : "");
 // the "served by" column closest to the source's date (one column for every station, so older listings aren't mixed in)
@@ -4205,7 +4205,7 @@ $("btnStations").onclick = () => {
   if ($("dSwapTemp")?.checked) {
     const map = new Map();
     for (const r of rows) if (/^NEW-\d+$/.test(r[8] || "") && !map.has(r[8])) map.set(r[8], Core.stationId(r[0]));
-    if (map.size) { notice(`Swapping in ${map.size} stations by TempID…`); try { const n = await remapMany(map); notice(`Swapped in ${map.size} stations by TempID (${n} records changed). ${(S.newStations || []).length} still added here.`); } catch (e) { notice("The TempID swap stopped partway: " + (e?.message || e?.code) + ". Load the file again to finish it."); } }
+    if (map.size) { notice(`Swapping in ${map.size} stations by TempID…`); try { const n = await remapMany(map); notice(`Swapped in ${map.size} stations by TempID (${n} records changed). ${(S.newStations || []).filter(x => !x.keepOut).length} still added here.`); } catch (e) { notice("The TempID swap stopped partway: " + (e?.message || e?.code) + ". Load the file again to finish it."); } }
     else notice("No TempIDs in the file matched the stations added here.");
   }
   });
@@ -6684,7 +6684,8 @@ async function renderHome() {
       attn.push(`<li><button class="linkish" data-todogo="${esc(tr.id)}" data-src="${esc(d.src.id)}">${trL(tr)}</button> — you've now entered ${esc(`${x.rr} ${x.trainNo || ""}`.trim())}. Go back and update: ${esc(x.text)}</li>`); }
   for (const d of data) for (const tr of d.trains) if (stubOf(tr, d.tables) && stubReady(tr, d.tables)) { const m = stubMatch(tr, d.trains, d.tables);
     attn.push(`<li><button class="linkish" data-todogo="${esc(tr.id)}" data-src="${esc(d.src.id)}">${esc(trRR(tr))} ${esc(tr.trainName || "(unnamed leg)")}</button> — an unnumbered leg from a condensed table, and you've now entered ${esc(trRR(tr))} tables. Find its train number and add its details.${m ? ` Possible match: ${esc(trRR(m))} ${esc(m.trainNo)} ${esc(m.trainName || "")}.` : ""}</li>`); }
-  const nNew = (S.newStations || []).length;
+  // stations kept out of the layer on purpose (keepOut: Apache's paper-only stops) don't count as waiting (Dylan, Dec 25)
+  const nNew = (S.newStations || []).filter(n => !n.keepOut).length;
   if (nNew) attn.unshift(`<li><button class="linkish" id="hNewSt">${nNew} new station${nNew > 1 ? "s" : ""}</button> waiting to be added to the shapefile and given a StationID</li>`);
   // tables by source
   const bar = trs => { const c = Object.fromEntries(STATUS_KEYS.map(k => [k, 0])); trs.forEach(tr => c[tr]++); const n = trs.length || 1; return `<span class="bar" title="${STATUS.map(([k, l]) => `${l}: ${c[k]}`).join(" · ")}">${STATUS_KEYS.map(k => c[k] ? `<span class="s-${k}" style="width:${c[k] / n * 100}%"></span>` : "").join("")}</span>`; };
