@@ -885,7 +885,7 @@ function showSave() {
   el.textContent = S.dirty.size || S.saving.size ? "Saving…" : "All changes saved";
 }
 // reference-mark symbols that are hard to type: click one to put it where the cursor is
-const SYMBOLS = ["♮", "♭", "†", "‡", "§", "¶", "*", "#", "■", "□", "⊡", "◆", "●", "🌙", "▲", "★", "Ψ", "ᛦ", "√", "○", "⊙", "▼", "◇"];   // ᛦ: the upside-down trident (NH Table 5, "Runs Wednesday, January 1 only")
+const SYMBOLS = ["♮", "♭", "†", "‡", "§", "¶", "*", "#", "■", "□", "⊡", "◆", "●", "🌙", "▲", "△", "★", "Ψ", "ᛦ", "√", "○", "⊙", "▼", "▽", "◇"];   // ᛦ: the upside-down trident (NH Table 5, "Runs Wednesday, January 1 only")
 // draw the crescent mark solid: wrap it in text, and flag inputs that hold it
 const MOON = "\u{1F319}";
 const moonText = root => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.nodeValue.includes(MOON) && !n.parentElement?.closest(".moon,script,style,textarea,option") ? 1 : 2 }); const ns = []; while (w.nextNode()) ns.push(w.currentNode);
