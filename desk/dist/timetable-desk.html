@@ -7407,9 +7407,15 @@ function renderTableView(el, t) {
   const head = (col, only) => {
     // the heading: a typed one, else the name most of the column's main trains share (Silver Meteor over The Senator)
     const auto = colAutoName(col, t.id);
-    const names = col.noHeading ? [] : col.heading ? [col.heading] : auto ? [auto] : [], fqs = new Set(col.map(x => x.frequency || "Daily"));
+    // unnumbered connecting legs put in a numbered train's column (LIRR Penn Station / Flatbush Avenue legs to Jamaica) aren't named in the heading:
+    // the Guide heads the column with the train's number only (Dylan, Dec 26). Their times still show in the column.
+    const unNo = x => !!(x.unnumbered && !x.trainNo);
+    if (!only && col.some(x => !unNo(x))) only = col.filter(x => !unNo(x));
+    else if (only && only.some(x => !unNo(x))) only = only.filter(x => !unNo(x));
+    const named = only || col;
+    const names = col.noHeading ? [] : col.heading ? [col.heading] : auto ? [auto] : [], fqs = new Set(named.map(x => x.frequency || "Daily"));
     // one frequency for the whole column when they all match; otherwise name the train it belongs to
-    const fq = fqs.size === 1 ? [...fqs].filter(f => f !== "Daily") : col.filter(x => (x.frequency || "Daily") !== "Daily").map(x => `${noOf(x)}: ${x.frequency}`);
+    const fq = fqs.size === 1 ? [...fqs].filter(f => f !== "Daily") : named.filter(x => (x.frequency || "Daily") !== "Daily").map(x => `${noOf(x)}: ${x.frequency}`);
     const key = (col.main || col)[0].id;
     // signs printed over the column, for the whole run (⊙ ◆ on NH Table 9; Dylan, Dec 23): the column's headMark
     const hm = [...new Set(col.map(x => x.tables?.[t.id]?.headMark).filter(Boolean))].join(" ");
@@ -7419,7 +7425,8 @@ function renderTableView(el, t) {
   // a table printed as side-by-side panels (Westbound No. 17 | Eastbound No. 18 on AT&SF Table A): a section line marked "new panel" starts the next one.
   // Each panel lists only the columns with times in it; a section line's heading ("Connecting service") prints across the panel.
   const panels = [[]]; rows.forEach((r, i) => { if (r.divider && r.panel && panels[panels.length - 1].some(x => !x.divider)) panels.push([]); panels[panels.length - 1].push(r); });
-  const dirOf = col => { const v = (col.main || col).reduce((a, tr) => a + trainDir(tr, tStops(tr), t.rows || []), 0); return v < 0 ? -1 : 1; };
+  // a train with one stop on the table (an unnumbered leg Penn Station to Jamaica, in No. 5's column) has no direction of its own: it doesn't vote
+  const dirOf = col => { const v = (col.main || col).reduce((a, tr) => a + (tr.tables?.[t.id]?.dir || tStops(tr).length > 1 ? trainDir(tr, tStops(tr), t.rows || []) : 0), 0); return v < 0 ? -1 : 1; };
   const panelHTML = prow => {
     const real = prow.filter(r => !r.divider);
     const inP = tr => real.some(r => cellFor(tr, r) || (isRefIn(tr, t.id, allTrs) && refCell(tr, t.id, r, rows, refCache)));
