@@ -5409,7 +5409,7 @@ async function renderTableWalk(el, src, r) {
   const opts = d ? walkOptions(r, d) : [];
   const usedHere = o => S.tables.some(x => x.rr === r.abbrev && (x.id === o.t.id || x.carriedFrom?.table === o.t.id));
   const firstFree = opts.findIndex(o => !usedHere(o));
-  const lastPage = mine.length ? mine[mine.length - 1].page || "" : (pr ? String(pr[0]) : "");
+  const lastPage = rrLastPage(src.id, r);
   const step = walkStep && walkStep.rid === r.id ? walkStep : null;
   const stTbl = step && S.tables.find(x => x.id === step.tid);
   const stSrc = step && d && d.tables.find(x => x.id === step.from);
@@ -5439,7 +5439,7 @@ async function renderTableWalk(el, src, r) {
           <option value="new" ${firstFree < 0 ? "selected" : ""}>A new table (nothing to start from)</option></select></label>
         <label class="f"><span>Table number here</span><input id="wkNo" autocomplete="off"></label>
         <label class="f" style="grid-column:span 2"><span>Table name here</span><input id="wkTitle" autocomplete="off"></label>
-        <label class="f"><span>Page</span><input id="wkPage" value="${esc(lastPage)}" autocomplete="off"></label>
+        <label class="f"><span>Page</span><input id="wkPage" value="${esc(lastPage)}" autocomplete="off" onchange="rrSetLastPage(${esc(JSON.stringify(src.id))}, S.railroads.find(x => x.id === ${esc(JSON.stringify(r.id))}), this.value)"></label>
         <label class="f" style="grid-column:span 2"><span>Line or branch</span><input id="wkLine" autocomplete="off" placeholder="from the table name"></label>
         <label class="f"><span>From</span><input id="wkLFrom" autocomplete="off"></label>
         <label class="f"><span>To</span><input id="wkLTo" autocomplete="off"></label>
@@ -5728,8 +5728,8 @@ async function renderFreightSheet(el, src0, onDate) {
   const setLines = (r, ls) => { const key = `${src.id}|${r.id}`; remember(`sources/${src.id}/rrpages/${r.id}`, rrGuide.get(key) || null); const g = { ...(rrGuide.get(key) || {}), lines: ls }; if (ls.some(l => milesVal(l.miles))) { g.milesFromLines = true; g.miles = linesMiles(g); } rrGuide.set(key, g); saveOne(r); };
   const addLine = r => { const ls = [...(G(r).lines || [])], last = ls[ls.length - 1]; ls.push({ tableNo: "", page: last?.page || String(pgOf(r)?.[0] ?? ""), tableTitle: "", name: "", from: "", to: "", miles: "", ...(rrFreightOn(r, onDate, src.id) ? { freightOnly: true } : {}) }); setLines(r, ls); };
   el.querySelectorAll("[data-fladd]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.fladd); addLine(r); frOpen.add(r.id); renderFreightSheet(el, src0, onDate); focusLine(r.id, G(r).lines.length - 1); });
-  el.querySelectorAll("[data-flcopy]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.flcopy); const add = copyable(r).map(l => { const c = structuredClone(l); if (c.page) c.page = String(pgOf(r)?.[0] ?? ""); c.copiedFrom = oth.id; return c; });
-    const ls = [...(G(r).lines || []).filter(l => [l.tableNo, l.tableTitle, l.name, l.from, l.to, l.miles].some(v => String(v || "").trim())), ...add]; setLines(r, ls); frOpen.add(r.id); frShut.delete(r.id); renderFreightSheet(el, src0, onDate); msg(`${add.length} line${add.length === 1 ? "" : "s"} copied from ${oth.name}: change what differs in this guide. Pages are set to its first page here.`); });
+  el.querySelectorAll("[data-flcopy]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.flcopy); const add = copyable(r).map(l => { const c = structuredClone(l); if (c.page) c.page = rrLastPage(src.id, r); c.copiedFrom = oth.id; return c; });
+    const ls = [...(G(r).lines || []).filter(l => [l.tableNo, l.tableTitle, l.name, l.from, l.to, l.miles].some(v => String(v || "").trim())), ...add]; setLines(r, ls); frOpen.add(r.id); frShut.delete(r.id); renderFreightSheet(el, src0, onDate); msg(`${add.length} line${add.length === 1 ? "" : "s"} copied from ${oth.name}: change what differs in this guide. Pages are set to the last page used for it here.`); });
   el.querySelectorAll("[data-fldel]").forEach(b => b.onclick = () => { const r = S.railroads.find(x => x.id === b.dataset.fldel); const ls = [...(G(r).lines || [])]; ls.splice(+b.dataset.fli, 1); setLines(r, ls); if (!ls.length) { const g = { ...G(r) }; delete g.milesFromLines; rrGuide.set(`${src.id}|${r.id}`, g); } renderFreightSheet(el, src0, onDate); });
   el.querySelectorAll("[data-fl]").forEach(inp => {
     const r = S.railroads.find(x => x.id === inp.dataset.fl), i = +inp.dataset.fli, k = inp.dataset.flk;
@@ -5851,16 +5851,29 @@ function carryHTML(r) {
   const cf = carryFrom(r, d), theirs = cf.tables.sort(guideOrder); if (!theirs.length) return "";
   const nTr = t => d.trains.filter(x => x.tables?.[t.id] && !x.copyOf).length;
   const here = t => carriedHere(t, r);
-  const todo = theirs.filter(t => !here(t)), likely = todo.filter(t => carryLikelySame(t, cur, src));
+  const linesHere = rrGuide.get(`${S.sourceId}|${r.id}`)?.lines || [];
+  const asLine = t => (t.service === "freight") && linesHere.find(l => l.freightOnly && String(l.tableNo || "") === String(t.tableNo || "") && String(l.workNo || "") === String(t.workNo || ""));
+  const todo = theirs.filter(t => !here(t) && !asLine(t)), likely = todo.filter(t => carryLikelySame(t, cur, src)), freightTodo = todo.filter(t => t.service === "freight");
   const short = src.name.replace(/^Official Guide,?\s*/i, "");
   return `<details class="card" style="margin:8px 0" ${todo.length ? "open" : ""}><summary><b>Copy tables from ${esc(src.name)}</b>${cf.via ? ` <span class="pill">${esc(rrLabel(cf.via))}'s tables</span>` : ""} <span class="small muted">${theirs.length - todo.length} of ${theirs.length} copied</span></summary>
     ${cf.via ? `<p class="small" style="margin:6px 0">${esc(rrLabel(r))} has no tables in ${esc(short)}: these are ${esc(rrLabel(cf.via))}'s, the railroad it became. A copied table becomes ${esc(rrLabel(r))}'s, and so do trains new to this guide; drop the columns and stations that weren't ${esc(rrLabel(r))}'s, and set the table number it had here. Another railroad that also became ${esc(rrLabel(cf.via))} can copy the same table for its own part.</p>` : ""}
     ${src.date > cur.date ? `<p class="small muted" style="margin:6px 0">“Start from it” copies every time faint, as not checked yet: Enter on a time (or retyping it) marks it checked, and the table has a button to mark all of them. The cars copied with each train are marked not checked on the guide tab's consist list.</p>` : ""}
     <p class="small muted" style="margin:6px 0">For each table in the book: if it's the same as in ${esc(short)}, copy it as it is and check it against the page; if it changed, start from ${esc(short)}'s and correct it. A table dated on or before ${esc(cur.dateText || cur.date)} in ${esc(short)} was probably already in force (marked “likely the same”). Copied tables take the first page of the railroad's pages here; set each one's page as you go.</p>
     <table class="sheet small"><thead><tr><th>Table</th><th>Date in ${esc(short)}</th><th>Trains</th><th></th></tr></thead><tbody>${theirs.map(t => { const h = here(t); return `<tr><td>${esc(tlab(t))}${t.page ? ` <span class="muted">p. ${esc(t.page)}</span>` : ""}</td><td>${esc(t.tableDateText || t.tableDate || "no date")}${carryLikelySame(t, cur, src) ? ` <span class="pill">likely the same</span>` : ""}</td><td>${nTr(t)}</td>
-      <td style="white-space:nowrap">${h ? `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: S.sourceId, table: h.id, train: "", mode: "grid" }))}'>${h.carriedFrom?.mode === "start" ? "Started from it: open to update" : h.carriedFrom?.mode === "match" ? `Same as ${esc(tlab(h))} here: open` : "Copied: open to check"}</button>` : `<button class="small-btn" data-carry="${esc(t.id)}" data-cm="same" title="The table is the same in this guide: copy it and its trains as they are">Same table</button> <button class="small-btn" data-carry="${esc(t.id)}" data-cm="start" title="The table changed: copy it and its trains as a starting point, with its date cleared">Start from it</button>`}</td></tr>`; }).join("")}</tbody></table>
-    <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${likely.length > 1 ? `<button class="small-btn" id="carryLikely">Copy the ${likely.length} “likely the same” tables</button>` : ""}<button class="small-btn" id="carrySec" title="Offices, route miles, equipment, notes and lines from ${esc(short)}; what you've typed here stays, and pages aren't copied">Copy the railroad's section details from ${esc(short)}</button></div></details>`;
+      <td style="white-space:nowrap">${!h && asLine(t) ? `<span class="small muted">Copied as a freight line</span>` : h ? `<button class="linkish" data-gotbl='${esc(JSON.stringify({ source: S.sourceId, table: h.id, train: "", mode: "grid" }))}'>${h.carriedFrom?.mode === "start" ? "Started from it: open to update" : h.carriedFrom?.mode === "match" ? `Same as ${esc(tlab(h))} here: open` : "Copied: open to check"}</button>` : `<button class="small-btn" data-carry="${esc(t.id)}" data-cm="same" title="The table is the same in this guide: copy it and its trains as they are">Same table</button> <button class="small-btn" data-carry="${esc(t.id)}" data-cm="start" title="The table changed: copy it and its trains as a starting point, with its date cleared">Start from it</button>`}</td></tr>`; }).join("")}</tbody></table>
+    <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${freightTodo.length ? `<button class="small-btn" id="carryFreight" title="Each freight-only table becomes a freight line on this guide tab (table number, name, end points and miles from ${esc(short)}, page ${esc(rrLastPage(S.sourceId, r))}), never a timetable; change them under Lines or in Tables and lines">Copy the ${freightTodo.length} freight-only table${freightTodo.length === 1 ? "" : "s"} as freight lines</button>` : ""}${likely.length > 1 ? `<button class="small-btn" id="carryLikely">Copy the ${likely.length} “likely the same” tables</button>` : ""}<button class="small-btn" id="carrySec" title="Offices, route miles, equipment, notes and lines from ${esc(short)}; what you've typed here stays, and pages aren't copied">Copy the railroad's section details from ${esc(short)}</button></div></details>`;
 }
+// the page a railroad's next table most likely sits on in this guide (Dylan, Dec 27): the last page typed for it here,
+// else the highest page of its tables and lines already here, else its section's first page
+function rrLastPage(sid, r) {
+  const k = `lastPage:${sid}|${r.id}`, typed = LS.get(k, "");
+  if (typed) return String(typed);
+  const num = v => { const m = String(v || "").match(/\d+/); return m ? +m[0] : null; };
+  const pgs = [...(sid === S.sourceId ? S.tables.filter(t => t.rr === r.abbrev).map(t => num(t.page)) : []), ...((rrGuide.get(`${sid}|${r.id}`)?.lines) || []).map(l => num(l.page))].filter(v => v != null);
+  if (pgs.length) return String(Math.max(...pgs));
+  const pr = rrPageRange(sid, r); return pr ? String(pr[0]) : "";
+}
+const rrSetLastPage = (sid, r, v) => { const m = String(v || "").match(/\d+/); if (m) LS.set(`lastPage:${sid}|${r.id}`, m[0]); };
 async function carryTable(src, t, mode, page, date, rr0, opts = {}) {
   const asRR = rr0 && t.rr !== rr0.abbrev ? rr0.abbrev : "";   // copying a successor's table (BN's for GN): it becomes this railroad's
   if (!opts.newId && (asRR ? carriedHere(t, rr0) : S.tables.some(x => x.id === t.id))) return 0;
@@ -5934,6 +5947,26 @@ function linkSplit(aId, bId) {
     else L.push({ rr: trRR(other), trainId: other.id, trainNo: other.trainNo, stationId: at.stationId }); };
   put(from, "throughTo", to); put(to, "throughFrom", from);
 }
+// freight-only tables of the other guide become freight lines here, end points only (Dylan, Dec 27: D&H Nov 1968 from Nov 1970)
+async function carryFreightLines(src, r) {
+  const d = carryCache.get(src.id); if (!d) return;
+  const key = `${S.sourceId}|${r.id}`, g0 = rrGuide.get(key) || {}, have = g0.lines || [];
+  const theirLines = rrGuide.get(`${src.id}|${r.id}`)?.lines || (await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).get().then(x => x.exists ? x.data().lines || [] : []).catch(() => []));
+  const pg = rrLastPage(S.sourceId, r), add = [];
+  for (const t of carryFrom(r, d).tables.filter(t => t.service === "freight").sort(guideOrder)) {
+    if (carriedHere(t, r) || have.some(l => l.freightOnly && String(l.tableNo || "") === String(t.tableNo || "") && String(l.workNo || "") === String(t.workNo || ""))) continue;
+    const ln = theirLines.find(l => String(l.tableNo || "") === String(t.tableNo || "") && String(l.workNo || "") === String(t.workNo || "")) || {};
+    const o = { tableNo: t.tableNo || "", tableTitle: t.title || "", page: pg, from: ln.from || "", to: ln.to || "", miles: ln.miles || "", freightOnly: true, service: "freight", copiedFrom: src.id };
+    if (ln.name) o.name = ln.name; if (t.workNo) o.workNo = t.workNo;
+    if (!o.from && !o.to) { const gl = guessLine(t.title || ""); if (gl) { o.from = gl.from || ""; o.to = gl.to || ""; if (gl.name && !o.name) o.name = gl.name; } }
+    add.push(o);
+  }
+  if (!add.length) { notice("Every freight-only table is already here."); renderRailroads(); return; }
+  remember(`sources/${S.sourceId}/rrpages/${r.id}`, rrGuide.get(key) || null);
+  const g = { ...g0, lines: [...have, ...add] }; if (g.lines.some(l => milesVal(l.miles))) { g.milesFromLines = true; g.miles = linesMiles(g); }
+  await S.db.doc(`sources/${S.sourceId}/rrpages/${r.id}`).set(g); rrGuide.set(key, g);
+  notice(`${add.length} freight-only table${add.length === 1 ? "" : "s"} copied from ${src.name} as freight lines (page ${pg}): change what differs under Lines.`); renderRailroads();
+}
 async function carrySection(src, r) {
   const doc = await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).get().catch(() => null);
   if (!doc?.exists) { notice(`${rrLabel(r)} has no section details in ${src.name}.`); return; }
@@ -5958,22 +5991,27 @@ function wireCarry(r) {
     const pr = rrPageRange(S.sourceId, r), range = pr ? `${pr[0]}${pr[1] !== pr[0] ? "–" + pr[1] : ""}` : "";
     const short = src.name.replace(/^Official Guide,?\s*/i, ""), here = curSource()?.name || "this guide";
     dialog(`<h2>${mode === "same" ? "Copy" : "Start from"} ${ts.length === 1 ? esc(tlab(ts[0])) : ts.length + " tables"}</h2>
-      <p class="small muted" style="margin:0 0 8px">Page${ts.length === 1 ? "" : "s"} in ${esc(here)}${range ? ` (${esc(rrLabel(r))}'s section: pp. ${esc(range)})` : ""}. Left blank, a table takes the section's first page.</p>
+      <p class="small muted" style="margin:0 0 8px">Page${ts.length === 1 ? "" : "s"} in ${esc(here)}${range ? ` (${esc(rrLabel(r))}'s section: pp. ${esc(range)})` : ""}. Left blank, a table takes the page shown faint: the last page used for ${esc(rrLabel(r))} here, or the last one you typed above it.</p>
       ${mode === "start" ? `<p class="small muted" style="margin:0 0 8px">Table date here: the date printed on the table in ${esc(here)} (e.g. October 25, 1970). Left blank, the table has no date until you add one.</p>` : ""}
-      <table class="sheet small"><thead><tr><th>Table</th><th>Page in ${esc(short)}</th><th>Page here</th>${mode === "start" ? `<th>Date in ${esc(short)}</th><th>Table date here</th>` : ""}</tr></thead><tbody>${ts.map(t => `<tr><td>${esc(tlab(t))}</td><td>${esc(t.page || "")}</td><td><input data-cpage="${esc(t.id)}" inputmode="numeric" autocomplete="off" style="width:6em" placeholder="${esc(pr ? String(pr[0]) : "")}"></td>${mode === "start" ? `<td>${esc(t.tableDateText || "")}</td><td><input data-cdate="${esc(t.id)}" autocomplete="off" style="width:11em" placeholder="Month D, YYYY"></td>` : ""}</tr>`).join("")}</tbody></table>
+      <table class="sheet small"><thead><tr><th>Table</th><th>Page in ${esc(short)}</th><th>Page here</th>${mode === "start" ? `<th>Date in ${esc(short)}</th><th>Table date here</th>` : ""}</tr></thead><tbody>${ts.map(t => `<tr><td>${esc(tlab(t))}</td><td>${esc(t.page || "")}</td><td><input data-cpage="${esc(t.id)}" inputmode="numeric" autocomplete="off" style="width:6em" placeholder="${esc(rrLastPage(S.sourceId, r))}"></td>${mode === "start" ? `<td>${esc(t.tableDateText || "")}</td><td><input data-cdate="${esc(t.id)}" autocomplete="off" style="width:11em" placeholder="Month D, YYYY"></td>` : ""}</tr>`).join("")}</tbody></table>
       <p class="small" id="cpWarn" style="margin:6px 0 0;color:var(--warn, #a15c00)"></p>`, mode === "same" ? "Copy" : "Start from it", async () => {
-      const pages = {}; document.querySelectorAll("[data-cpage]").forEach(i => { if (i.value.trim()) pages[i.dataset.cpage] = i.value.trim(); });
+      const pages = {}; document.querySelectorAll("[data-cpage]").forEach(i => { const v = i.value.trim() || i.placeholder.trim(); if (v) pages[i.dataset.cpage] = v; });
+      const lastTyped = [...document.querySelectorAll("[data-cpage]")].map(i => i.value.trim()).filter(Boolean).pop(); if (lastTyped) rrSetLastPage(S.sourceId, r, lastTyped);
       const dates = {}; for (const i of document.querySelectorAll("[data-cdate]")) { const v = i.value.trim(); if (!v) continue; const pd = Core.parseMonthDate(v); if (!pd) { i.focus(); return `Type the table date like October 25, 1970 (or leave it blank): “${v}”.`; } dates[i.dataset.cdate] = { text: v, iso: pd.iso, precision: pd.precision }; }
       const out = pr ? Object.entries(pages).filter(([, v]) => { const m = String(v).match(/\d+/); return m && (+m[0] < pr[0] || +m[0] > pr[1]); }) : [];
       if (out.length && !document.getElementById("cpWarn").dataset.ok) { const w = document.getElementById("cpWarn"); w.dataset.ok = "1"; w.textContent = `${out.map(([id, v]) => `p. ${v}`).join(", ")} ${out.length === 1 ? "is" : "are"} outside the section's pages (${range}). Press ${mode === "same" ? "Copy" : "Start from it"} again to use ${out.length === 1 ? "it" : "them"} anyway.`; return ""; }
       setTimeout(() => run(ts, mode, btn, pages, dates), 0);
     });
+    // a page typed in one row becomes the faint default of the rows below it
+    const cps = [...document.querySelectorAll("[data-cpage]")];
+    cps.forEach((i, j) => i.addEventListener("input", () => { let last = rrLastPage(S.sourceId, r); cps.forEach(x => { if (x.value.trim()) last = x.value.trim(); else x.placeholder = last; }); }));
     const ins = [...document.querySelectorAll("[data-cpage], [data-cdate]")];
     ins.forEach((i, j) => i.addEventListener("keydown", e => { if (e.key !== "Enter") return; e.preventDefault(); if (ins[j + 1]) ins[j + 1].focus(); else $("dOk")?.click(); }));
   };
   el.querySelectorAll("[data-carry]").forEach(b => b.onclick = () => { const t = carryCache.get(src.id)?.tables.find(x => x.id === b.dataset.carry); if (t) go([t], b.dataset.cm, b); });
   if ($("carryLikely")) $("carryLikely").onclick = e => { const cur = curSource(), d = carryCache.get(src.id); go(carryFrom(r, d).tables.filter(t => !carriedHere(t, r) && carryLikelySame(t, cur, src)).sort(guideOrder), "same", e.target); };
   if ($("carrySec")) $("carrySec").onclick = () => carrySection(src, r);
+  if ($("carryFreight")) $("carryFreight").onclick = async e => { e.target.disabled = true; await carryFreightLines(src, r); };
 }
 
 // the railroad in the guide open now: its general pages (stored per guide) and every train's consist in one list
