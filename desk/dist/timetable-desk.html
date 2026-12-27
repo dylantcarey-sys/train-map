@@ -2351,6 +2351,8 @@ function renderTrain(el, t, tr) {
     <div class="fields">
       <label class="f"><span>Railroad</span><select id="fRR">${rrOptions(trRR(tr))}</select></label>
       <label class="f"><span>Train number</span><input id="fNo" value="${esc(tr.trainNo || "")}" placeholder="e.g. 4" autocomplete="off"></label>
+      ${tr.trainNo ? "" : `<label class="f" style="grid-column: span 2" title="A train printed with no number, or whose number on its own railroad's table isn't known yet (a connecting train). Set its railroad above. It stays in the Desk, isn't flagged for having no number, and Add trains can match it to the real train later."><span>No number printed</span><span class="row small" style="gap:6px;align-items:center"><input type="checkbox" id="fPh" ${tr.placeholder ? "checked" : ""}> Placeholder: number not known yet</span></label>
+      <label class="f" style="grid-column: span 2" ${tr.placeholder ? "" : "hidden"} id="fPhDescL"><span>What it is</span><input id="fPhDesc" value="${esc(tr.description || "")}" placeholder="e.g. Montreal–Ottawa connection from NJR 9" autocomplete="off"></label>`}
       <label class="f" style="grid-column: span 2"><span>Train name</span><input id="fName" value="${esc(tr.trainName || "")}" placeholder="e.g. Spirit of St. Louis" autocomplete="off" ${(tr.names || []).length ? `readonly title="Set from the shared names below"` : ""}></label>
       <label class="f"><span>Frequency</span>${freqSelect(tr.frequency || "Daily", false, `id="fFreq"`)}</label>
       <label class="f" style="grid-column: span 2"><span>Also called</span><input id="fAka" value="${esc(tr.alsoCalled || "")}" placeholder="Other names, e.g. Cincinnati Limited" autocomplete="off"></label>
@@ -2442,6 +2444,8 @@ function renderTrain(el, t, tr) {
   wireNames(tr.id);
   bindText("fAka", (w, v) => w.alsoCalled = v);
   bindText("fAkaNo", (w, v) => w.alsoNumbered = v);
+  if ($("fPh")) $("fPh").onchange = () => { const w = edit(tr.id); if ($("fPh").checked) w.placeholder = true; else delete w.placeholder; const l = $("fPhDescL"); if (l) l.hidden = !$("fPh").checked; renderTrainList(); };
+  if ($("fPhDesc")) bindText("fPhDesc", (w, v) => { w.description = v; });
   bindText("fWith", (w, v) => { const l = v.split(/\s*[,;\/]\s*/).map(x => x.trim()).filter(Boolean); if (l.length) w.runsWith = l; else delete w.runsWith; });
   el.querySelectorAll("[data-tag]").forEach(cb => cb.onchange = () => { upd(w => { const t = new Set(w.tags || []); cb.checked ? t.add(cb.dataset.tag) : t.delete(cb.dataset.tag); if (t.size) w.tags = [...t]; else delete w.tags; }); renderTrainList(); });
   if ($("fConsist")) bindText("fConsist", (w, v) => w.consist = v);
@@ -3082,8 +3086,12 @@ function refCell(tr, T, r, rows, cache) {
   return { ...x, derived: true, fromLabel: tb ? `${tb.rr} ${tnum(tb)}` : "its own table" };
 }
 function gridEquipmentHTML(trs) {
-  const T = S.tableId, refs = trs.filter(x => isRefIn(x, T, trs));
-  const own = trs.filter(x => !x.copyOf && !refs.includes(x)); if (!own.length) return "";
+  const T = S.tableId, tb = tableById(T), refs0 = trs.filter(x => isRefIn(x, T, trs));
+  // only the table's own railroad's trains (Dylan, Dec 26: D&H Table 1 listed PC 71, NJR 35 and the CP connections too);
+  // other railroads' trains keep their cars on their own record and are listed as references below
+  const mine = trs.filter(x => !x.copyOf && !refs0.includes(x) && (!tb?.rr || trRR(x) === tb.rr));
+  const refs = mine.length ? [...refs0, ...trs.filter(x => !x.copyOf && !refs0.includes(x) && !mine.includes(x))] : refs0;
+  const own = mine.length ? mine : trs.filter(x => !x.copyOf && !refs0.includes(x)); if (!own.length) return "";
   const opt = sel => own.map(x => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(trLabel(x))}</option>`).join("");
   const rows = own.flatMap(tr => (tr.equipment || []).map((e, i, all) => `<tr data-tid="${esc(tr.id)}" data-e="${i}" class="${i === 0 ? "geq-first" : ""}">
       <td class="geq-tr"><select data-geqtrain aria-label="Train">${opt(tr.id)}</select></td>
@@ -3103,7 +3111,7 @@ function gridEquipmentHTML(trs) {
       <button class="small-btn" id="gEqBulk" title="Give several trains on this table the same consist row at once (e.g. Reclining seat coaches, Coaches only)">Add to several trains…</button>
     </div>
     <p class="small muted" style="margin:4px 0 0">Enter in a train's last car, or Tab from its Days, adds another car for that train. A car can be moved to another train with the Train list.</p>
-    ${refs.length ? `<p class="small muted" style="margin:4px 0 0">Reference trains on this table keep their consist on their own record: ${refs.map(x => `<button class="linkish" data-openpart="${esc(x.id)}">${esc(trLabel(x))}</button>`).join(", ")}.</p>` : ""}
+    ${refs.length ? `<p class="small muted" style="margin:4px 0 0">Other trains on this table keep their consist on their own record: ${refs.map(x => `<button class="linkish" data-openpart="${esc(x.id)}">${esc(trLabel(x))}</button>`).join(", ")}.</p>` : ""}
   </fieldset>`;
 }
 function wireGridEquipment(el, trs) {
@@ -6143,7 +6151,7 @@ function masterProblems(tr, byNo) {
     if (!c.stationId) out.push({ kind: "link", warn: true, text: `The ${what} ${dir === "to" ? "to" : "from"} ${other} has no station filled in.`, fixes: fx });
     if (!c.phId && !c.trainId && c.rr && futureRR({ rr: c.rr })) continue;   // a link to a railroad not entered yet
     // (a train with no stops yet is already flagged for that, so its links aren't)
-    if (c.stationId && !tr.unnumbered && myStops.some(s => s.stationId) && !myStops.some(s => s.stationId === c.stationId)) out.push({ kind: "link", warn: true, text: `Its ${what} ${dir === "to" ? "to" : "from"} ${other} is${at}, but ${trLabel(tr)} doesn't stop there on any of its tables.`, fixes: fx });
+    if (c.stationId && !tr.unnumbered && !tr.placeholder && myStops.some(s => s.stationId) && !myStops.some(s => s.stationId === c.stationId)) out.push({ kind: "link", warn: true, text: `Its ${what} ${dir === "to" ? "to" : "from"} ${other} is${at}, but ${trLabel(tr)} doesn't stop there on any of its tables.`, fixes: fx });
     const o = c.phId ? trainDoc(c.phId) : (c.trainId && trainDoc(c.trainId)) || byNo.get(`${c.rr}|${c.trainNo}`);
     if (c.phId && o && !o._deleted && !o.unnumbered) continue;   // waiting on its number: not a problem
     if (o && futureRR(o)) continue;
@@ -7083,7 +7091,7 @@ function trainIssues(tr, tablesMap) {
   const out = []; const keys = Object.keys(tr.tables || {}).filter(k => tablesMap.has(k));
   for (const k of keys) {
     const st = (tr.stops || []).filter(s => s.tableId === k && s.stationId);
-    if (!st.length) { if (!tr.tables[k]?.main && mainTables().has(k)) continue; out.push({ table: k, text: "no stations yet" }); continue; }   // a reference train shows its times from its own tables
+    if (!st.length) { if (tr.copyOf || (!tr.tables[k]?.main && mainTables().has(k))) continue; out.push({ table: k, text: "no stations yet" }); continue; }   // a reference train shows its times from its own tables
     const cond = !!tablesMap.get(k)?.condensed;
     const untimed = cond ? [] : st.filter(s => !s.pass && !s.arr && !s.dep && !s.mark && !s.timeIgnored);   // estimated on the map (no time printed: E&N, Dylan Dec 20) isn't missing   // a mark with no time ("f –") is printed that way
     if (untimed.length) out.push({ table: k, text: `${untimed.length} stop${untimed.length > 1 ? "s" : ""} without a time (${untimed.slice(0, 3).map(s => S.stById.get(s.stationId)?.name || s.stationId).join(", ")}${untimed.length > 3 ? "…" : ""})`, fix: "estimate" });
