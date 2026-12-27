@@ -5352,7 +5352,9 @@ async function renderTableWalk(el, src, r) {
       <h3 style="margin:0 0 4px">Step 2 of 3 · Trains on ${esc(tlab(stTbl))}</h3>
       <p class="small muted" style="margin:0 0 8px">The trains ${esc(oShort)}'s ${esc(stSrc.rr)} ${esc(tlab(stSrc))} printed. Tick the ones this table prints; they come with their ${esc(oShort)} times, faint until checked. Trains this table prints that aren't here are added on the grid as usual.</p>
       <div class="row small" style="gap:10px;margin:0 0 6px"><button class="linkish" id="wkAll">Tick all</button><button class="linkish" id="wkNone">Clear</button></div>
-      <div style="columns:2 22em;column-gap:24px">${stTrains.map(o => { const on = !!trainDoc(o.id)?.tables?.[stTbl.id]; return `<label class="row small" style="gap:6px;break-inside:avoid;margin:2px 0"><input type="checkbox" data-wkpick="${esc(o.id)}" ${on ? "checked disabled" : ""}> ${esc(walkTrLabel(o, stSrc))}${on ? ` <span class="muted">(on it)</span>` : trainDoc(o.id) && !trainDoc(o.id)._deleted ? ` <span class="muted">(already on another table here)</span>` : ""}</label>`; }).join("") || `<span class="muted small">That table had no trains.</span>`}</div>
+      <p class="small muted" style="margin:0 0 6px">Other railroads' trains printed on it (connections and through cars) are ticked and come in as placeholders with no number: the old number is kept as a hint until that railroad's table here shows which train it is. Untick “placeholder” to bring one in with its old number.</p>
+      <div style="columns:2 22em;column-gap:24px">${stTrains.map(o => { const on = !!trainDoc(o.id)?.tables?.[stTbl.id], hereAlready = trainDoc(o.id) && !trainDoc(o.id)._deleted, other = (o.rr || stSrc.rr) !== stSrc.rr && !hereAlready && !on;
+        return `<div class="row small" style="gap:6px;break-inside:avoid;margin:2px 0;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="checkbox" data-wkpick="${esc(o.id)}" ${on ? "checked disabled" : other ? "checked" : ""}> ${esc(walkTrLabel(o, stSrc))}</label>${on ? ` <span class="muted">(on it)</span>` : hereAlready ? ` <span class="muted">(already here: this table is added to it)</span>` : ""}${other ? ` <label class="row muted" style="gap:4px"><input type="checkbox" data-wkph="${esc(o.id)}" checked> placeholder</label>` : ""}</div>`; }).join("") || `<span class="muted small">That table had no trains.</span>`}</div>
       <div class="row" style="gap:8px;margin-top:10px"><button class="primary" id="wkAddTr">Add the ticked trains and check their times →</button><button class="small-btn" id="wkSkip">No trains from it: open the grid</button></div>
     </div>` : `<div class="card">
       <h3 style="margin:0 0 4px">Step 1 of 3 · Next table</h3>
@@ -5426,7 +5428,8 @@ async function renderTableWalk(el, src, r) {
     $("wkAddTr").onclick = async () => {
       const ids = new Set([...el.querySelectorAll("[data-wkpick]:checked:not(:disabled)")].map(c => c.dataset.wkpick));
       $("wkAddTr").disabled = true;
-      if (ids.size) await carryTrainsInto(other, stSrc, stTbl.id, ids, { mode: "start", asRR: stSrc.rr !== r.abbrev ? r.abbrev : "", unconf: true });
+      const ph = new Set([...el.querySelectorAll("[data-wkph]:checked")].map(c => c.dataset.wkph).filter(x => ids.has(x)));
+      if (ids.size) await carryTrainsInto(other, stSrc, stTbl.id, ids, { mode: "start", asRR: stSrc.rr !== r.abbrev ? r.abbrev : "", unconf: true, asPh: ph });
       walkStep = null; LS.set("walkBack", r.id); grid(stTbl.id);
     };
     $("wkSkip").onclick = () => { walkStep = null; LS.set("walkBack", r.id); grid(stTbl.id); };
@@ -5809,12 +5812,15 @@ async function carryTable(src, t, mode, page, date, rr0, opts = {}) {
   return carryTrainsInto(src, t, tid, opts.only || null, { mode, asRR, unconf });
 }
 // a table's trains from another guide, onto table tid here (all of them, or only those picked: the walk picks them one table at a time)
-async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", unconf = true } = {}) {
+async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", unconf = true, asPh = null } = {}) {
   const d = carryCache.get(src.id); if (!d) return 0;
   const picked = o => !only || only.has(o.id) || (o.copyOf && only.has(o.copyOf));
-  const ids = [], rrHere = asRR || t.rr;
+  const ids = [];
   for (const o of d.trains) {
     const e = o.tables?.[t.id]; if (!e || !picked(o)) continue;
+    // each train keeps its own railroad: another road's train printed on this table (NJR 35 in D&H 35's column) isn't this
+    // railroad's; only the table's own railroad's trains become asRR's when copying a successor's table (Dylan, Dec 26)
+    const rrO = o.rr || t.rr, rrHere = asRR && rrO === t.rr ? asRR : rrO;
     // one train of the other guide that ran over two railroads here (1970 PC Boston–Washington = 1968 NH Boston–New York + PC
     // New York–Washington; Dylan Dec 21): the part on this railroad is its own record, linked as through cars where they meet
     const have0 = trainDoc(o.id), split = have0 && !have0._deleted && trRR(have0) !== rrHere;
@@ -5829,7 +5835,11 @@ async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", u
       const ki = Object.fromEntries(Object.entries(o.knownIssues || {}).filter(([k]) => !others.some(x => k.includes(x))));
       const { tables: _t, stops: _s, progress: _p, updatedAt: _u, knownIssues: _k, id: _d, ...rest } = structuredClone(o);
       remember(`${trainsPath()}/${id}`, null);
-      S.work.set(id, { ...rest, id, createdAt: new Date().toISOString(), carriedFrom: src.id, tables: { [tid]: entry }, stops, ...(Object.keys(ki).length ? { knownIssues: ki } : {}), ...((asRR || split) ? { rr: rrHere } : {}), ...(split ? { sameAs: { source: src.id, id: o.id }, splitFrom: o.id } : {}), ...(unconf && (rest.equipment || []).length ? { eqUnconf: true } : {}) });
+      // another road's connecting train comes in as a placeholder by default (Dylan, Dec 26): its number in this guide isn't known
+      // until that road's own table is in, so it keeps the old number only as a hint; it keeps its id, so links still find it
+      const ph = asPh?.has(o.id) && !split ? { placeholder: true, trainNo: "", hintNo: o.trainNo || "", description: `No. ${o.trainNo || "?"} in ${src.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "")}, number not checked here` } : {};
+      if (ph.placeholder) { delete rest.trainName; delete rest.names; }
+      S.work.set(id, { ...rest, id, createdAt: new Date().toISOString(), carriedFrom: src.id, tables: { [tid]: entry }, stops, ...(Object.keys(ki).length ? { knownIssues: ki } : {}), ...((asRR || split || rrHere !== rest.rr) ? { rr: rrHere } : {}), ...(split ? { sameAs: { source: src.id, id: o.id }, splitFrom: o.id } : {}), ...(unconf && (rest.equipment || []).length ? { eqUnconf: true } : {}), ...ph });
       edit(id);
     }
     if (split) { linkSplit(have0.id, id); ids.push(have0.id); }
@@ -6371,12 +6381,12 @@ function renderTrainsPage() {
       const rr = trRR(tr);
       if (tr.unnumbered && !tr.trainNo) return `<div class="small muted" style="margin:4px 0">Unnumbered ${esc(rr)} train (the guide never gives it a number). <label class="row small" style="gap:6px;display:inline-flex"><input type="checkbox" id="phUn" checked> keep as unnumbered</label> <input id="phDesc" value="${esc(tr.description || "")}" placeholder="Description" style="width:280px" autocomplete="off" aria-label="Description"></div>`;
       if (tr.placeholder && !tr.trainNo) {
-        const cands = trs.filter(x => x.id !== tr.id && !x.placeholder && x.trainNo && trRR(x) === rr).map(x => ({ x, n: shareN(tr, x), hits: timeHits(tr, x) })).sort((a, b) => b.hits.length - a.hits.length || b.n - a.n || Core.trainNoSort(a.x.trainNo, b.x.trainNo));
+        const cands = trs.filter(x => x.id !== tr.id && !x.placeholder && x.trainNo && trRR(x) === rr).map(x => ({ x, n: shareN(tr, x), hits: timeHits(tr, x), hint: tr.hintNo && String(x.trainNo) === String(tr.hintNo) ? 1 : 0 })).sort((a, b) => b.hits.length - a.hits.length || b.hint - a.hint || b.n - a.n || Core.trainNoSort(a.x.trainNo, b.x.trainNo));
         return `<div class="linkfix"><h3 style="margin:0">${tr.unnumbered ? `Unnumbered ${esc(rr)} connecting train` : `Placeholder: ${esc(rr)} train, number not known yet`}</h3>
           <label class="row small" style="gap:6px;margin:4px 0"><input type="checkbox" id="phUn" ${tr.unnumbered ? "checked" : ""}> This train never has a number (a connecting ${esc(rr)} train the guide shows only with a time). Keep it as it is.</label>
           <label class="f" style="margin:4px 0"><span>Description</span><input id="phDesc" value="${esc(tr.description || "")}" placeholder="e.g. Chicago to Atlanta leg shown on L&N Table 1" autocomplete="off"></label>
           ${cands.length ? `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><select id="phTarget" aria-label="Real train">${cands.map(({ x, n, hits }) => `<option value="${esc(x.id)}">${esc(trLabel(x))}${nameAfter(x) ? " " + esc(nameAfter(x)) : ""} · ${hits.length ? `times agree at ${esc(hits.map(z => `${stName(z.stationId)} ${z.dep || z.arr}`).join(", "))}` : `${n} shared station${n === 1 ? "" : "s"}`}</option>`).join("")}</select><button class="small-btn" id="phMerge" title="Moves this placeholder's stops and links into that train">This is that train: merge</button></div>` : `<p class="small muted" style="margin:2px 0">No numbered ${esc(rr)} trains entered yet. When you reach ${esc(rr)}'s tables, enter the train and come back here to merge this into it.</p>`}
-          <div class="row" style="gap:6px;align-items:center;margin-top:6px"><input id="phNo" placeholder="or type its number now" style="width:150px" autocomplete="off"><button class="small-btn" id="phSetNo">Use this number</button></div></div>`;
+          <div class="row" style="gap:6px;align-items:center;margin-top:6px"><input id="phNo" placeholder="${tr.hintNo ? `was No. ${esc(tr.hintNo)}: type its number` : "or type its number now"}" style="width:190px" autocomplete="off"><button class="small-btn" id="phSetNo">Use this number</button></div></div>`;
       }
       const waiting = trs.filter(x => x.placeholder && !x.unnumbered && !x.trainNo && x.id !== tr.id && trRR(x) === rr).map(x => ({ x, n: shareN(tr, x), hits: timeHits(tr, x) })).sort((a, b) => b.hits.length - a.hits.length || b.n - a.n);
       return waiting.length ? `<div class="linkfix"><h3 style="margin:0">${waiting.length} unnumbered ${esc(rr)} placeholder${waiting.length === 1 ? "" : "s"} waiting</h3><p class="small muted" style="margin:2px 0">Is this train one of them? Merging moves the placeholder's stops and links onto this train.</p><ul>${waiting.map(({ x, n, hits }) => `<li>${esc(x.description || "(no description)")} ${hits.length ? `<span class="small" style="color:var(--accent);font-weight:600">times agree at ${esc(hits.map(z => `${stName(z.stationId)} ${z.dep || z.arr}`).join(", "))}</span> ` : ""}<span class="small muted">${n} shared station${n === 1 ? "" : "s"}${Object.keys(x.tables || {}).filter(k => tableById(k)).map(k => " · " + esc(tblName(k))).join("")}</span> <button class="small-btn" data-phmerge="${esc(x.id)}|${esc(tr.id)}">Merge into this train</button> <button class="linkish small" data-mtsel="${esc(x.id)}">Open</button></li>`).join("")}</ul></div>` : "";
