@@ -3282,7 +3282,7 @@ function renderGrid(el, t) {
         <td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>
         ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}"></td>`; }).join("")}
         <td></td></tr>`)).join("")}
-        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
+        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
       </tbody>
     </table></div>
     ${symbolBar()}
@@ -3310,6 +3310,9 @@ function renderGrid(el, t) {
   wireGridEquipment(el, trs);
   $("btnAddExGrid").onclick = addSeveralDialog;
   // the other direction as a second half of the table (Dylan, Dec 21; NH Table 7): the last section's stations again, bottom to top, after a new-panel line
+  if ($("btnWalkFrom")) $("btnWalkFrom").onclick = () => { const t0 = tableById(S.tableId), r = S.railroads.find(x => x.abbrev === t0?.rr), d = carryData(carrySource()); if (!r) return;
+    const from = walkHome(t0) || (d ? walkOptions(r, d)[0]?.t.id : ""); if (!from) { notice("No table to bring trains from."); return; }
+    walkStep = { rid: r.id, tid: t0.id, from }; LS.set("walkRR", r.id); LS.set("rrView", "walk"); showPage("railroads"); };
   if ($("btnRevRows")) $("btnRevRows").onclick = () => {
     const t0 = tableById(S.tableId), rs = t0.rows || [];
     let start = 0; rs.forEach((r, i) => { if (r.divider && r.panel) start = i + 1; });
@@ -5339,6 +5342,44 @@ function milesSumDialog(title, parts0, onDone) {
 // A passenger railroad's tables, one at a time (Dylan, Dec 20): pick the nearest guide's table to start from (its own, or its
 // successor's), set this guide's number, name and page, then pick which of that table's trains come with it, then check their
 // times on the grid (copied times start faint), and on to the next table. Opened from the Guide sheet.
+// the other-guide table a table here was started from (its own id when copied under the same id)
+const walkHome = t => t?.carriedFrom ? (t.carriedFrom.table || t.id) : "";
+// trains from another table of the other guide onto table tb0 (Dylan, Dec 27: 1968 PC Table 1 prints both directions; 1970 split
+// them into Tables 1 and 2): "match" puts each stop on this table's row for the same station (where a station has several rows,
+// the one beside the train's neighbouring stops); "half" adds the stations the trains use as a new half and keeps them as printed.
+async function crossRowMap(srcT, tb0, trains, place) {
+  const srows = srcT.rows || [], sIdx = new Map(srows.map((r, i) => [r.rid, i]));
+  const stopsOf = o => (o.stops || []).filter(s => s.tableId === srcT.id);
+  if (place === "half") {
+    const used = new Set(trains.flatMap(o => stopsOf(o).map(s => s.rid))), m = new Map(), out = [];
+    for (const r of srows) {
+      if (r.divider) { if (out.length && !out[out.length - 1].divider) out.push({ rid: uid(), divider: true, ...(r.label ? { label: r.label } : {}) }); continue; }
+      if (!used.has(r.rid)) continue;
+      const n = { ...structuredClone(r), rid: uid() }; delete n.panel; m.set(r.rid, n.rid); out.push(n);
+    }
+    while (out.length && out[out.length - 1].divider) out.pop();
+    if (!out.length) return () => null;
+    const sts = out.filter(r => !r.divider), nm = r => S.stById.get(r.stationId)?.name || "";
+    const cur = tableById(tb0.id) || tb0; remember(`${tablesPath()}/${cur.id}`, cur);
+    const tb = structuredClone(cur); tb.rows = [...(tb.rows || []), { rid: uid(), divider: true, panel: true, label: `${nm(sts[0])} to ${nm(sts[sts.length - 1])}` }, ...out];
+    const i = S.tables.findIndex(x => x.id === tb.id); if (i >= 0) S.tables[i] = tb; await saveTable(tb);
+    return (o, s) => m.get(s.rid) || null;
+  }
+  const trows = tb0.rows || [], pos = trows.map((r, i) => (!r.divider && r.stationId ? i : -1)).filter(i => i >= 0), byS = new Map();
+  for (const i of pos) { const k = trows[i].stationId; if (!byS.has(k)) byS.set(k, []); byS.get(k).push(i); }
+  const near = (i, sid) => { const k = pos.indexOf(i); return [k - 1, k + 1, k - 2, k + 2].some(j => j >= 0 && j < pos.length && trows[pos[j]].stationId === sid); };
+  const cache = new Map();
+  return (o, s) => {
+    if (!cache.has(o.id)) {
+      const ss = stopsOf(o).sort((a, b) => (sIdx.get(a.rid) ?? 0) - (sIdx.get(b.rid) ?? 0)), mm = new Map(), taken = new Set();
+      ss.forEach((x, k) => { const c = byS.get(x.stationId) || []; if (!c.length) return;
+        const nb = [ss[k - 1]?.stationId, ss[k + 1]?.stationId].filter(Boolean), score = i => (taken.has(i) ? -10 : 0) + nb.filter(sid => near(i, sid)).length;
+        const best = c.reduce((a, i) => (score(i) > score(a) ? i : a), c[0]); taken.add(best); mm.set(x.rid, trows[best].rid); });
+      cache.set(o.id, mm);
+    }
+    return cache.get(o.id).get(s.rid) || null;
+  };
+}
 const walkTrLabel = (o, t) => { const nm = o.trainName || (o.names || []).filter(Boolean).join(" / "); return `${o.rr || t.rr} ${o.trainNo || "?"}${nm ? " · " + nm : ""}${o.frequency ? ` (${o.frequency})` : ""}`; };
 function walkOptions(r, d) {
   const own = d.tables.filter(t => t.rr === r.abbrev).map(t => ({ t, via: null }));
@@ -5413,6 +5454,7 @@ async function renderTableWalk(el, src, r) {
   const step = walkStep && walkStep.rid === r.id ? walkStep : null;
   const stTbl = step && S.tables.find(x => x.id === step.tid);
   const stSrc = step && d && d.tables.find(x => x.id === step.from);
+  const cross = !!(stSrc && stTbl && stSrc.id !== walkHome(stTbl)), place = LS.get("wkPlace", "match") === "half" ? "half" : "match";
   const stTrains = stSrc ? d.trains.filter(o => o.tables?.[stSrc.id] && !o.copyOf).sort((a, b) => (a.tables[stSrc.id].order ?? 0) - (b.tables[stSrc.id].order ?? 0)) : [];
   el.innerHTML = `
     <div class="card"><div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
@@ -5420,10 +5462,15 @@ async function renderTableWalk(el, src, r) {
       <div class="row" style="gap:6px">${prevRR ? `<button class="small-btn" id="wkPrev" title="${esc(rrLabel(prevRR))}">‹ Previous railroad</button>` : ""}${nextRR ? `<button class="small-btn" id="wkNext" title="${esc(rrLabel(nextRR))}${G(nextRR).pages ? ", p. " + esc(G(nextRR).pages) : ""}">Next passenger railroad: ${esc(nextRR.abbrev)} →</button>` : ""}</div></div></div>
     <div class="card">
       <h3 style="margin:0 0 6px">Its tables in ${esc(src.name)}</h3>
-      ${mine.length ? `<table class="sheet small"><thead><tr><th>Page</th><th>Table</th><th>Trains</th><th>Times not checked</th><th>Started from</th><th></th></tr></thead><tbody>${mine.map(t => { const u = unconfN(t), cf = t.carriedFrom; return `<tr><td>${esc(t.page || "")}</td><td>${esc(tlab(t))}${isFreightTable(t) ? ` <span class="pill">freight</span>` : ""}</td><td>${trsOf(t).length}</td><td>${u ? `<b>${u}</b>` : `<span class="muted">none</span>`}</td><td class="muted">${cf ? esc(`${cf.rr || t.rr} table, ${(S.sources.find(x => x.id === cf.source)?.name || cf.source).replace(/^Official Guide,?\s*/i, "")}`) : "new"}</td><td style="white-space:nowrap"><button class="small-btn" data-wkgrid="${esc(t.id)}">Open grid</button>${cf && d ? ` <button class="linkish" data-wkmore="${esc(t.id)}">Add more trains from it</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<p class="small muted" style="margin:0">None yet. Add the first one below, in the order the Guide prints them.</p>`}
+      ${mine.length ? `<table class="sheet small"><thead><tr><th>Page</th><th>Table</th><th>Trains</th><th>Times not checked</th><th>Started from</th><th></th></tr></thead><tbody>${mine.map(t => { const u = unconfN(t), cf = t.carriedFrom; return `<tr><td>${esc(t.page || "")}</td><td>${esc(tlab(t))}${isFreightTable(t) ? ` <span class="pill">freight</span>` : ""}</td><td>${trsOf(t).length}</td><td>${u ? `<b>${u}</b>` : `<span class="muted">none</span>`}</td><td class="muted">${cf ? esc(`${cf.rr || t.rr} table, ${(S.sources.find(x => x.id === cf.source)?.name || cf.source).replace(/^Official Guide,?\s*/i, "")}`) : "new"}</td><td style="white-space:nowrap"><button class="small-btn" data-wkgrid="${esc(t.id)}">Open grid</button>${d && opts.length ? ` <button class="linkish" data-wkmore="${esc(t.id)}" title="Pick any ${esc(oShort)} table (the other direction, another destination) and tick its trains">Add trains from a ${esc(oShort)} table</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<p class="small muted" style="margin:0">None yet. Add the first one below, in the order the Guide prints them.</p>`}
     </div>
     ${step && stTbl && stSrc ? `<div class="card" style="border-color:var(--accent,#3b6fd4)">
       <h3 style="margin:0 0 4px">Step 2 of 3 · Trains on ${esc(tlab(stTbl))}</h3>
+      <label class="row small" style="gap:6px;margin:0 0 6px"><span>From ${esc(oShort)}'s</span><select id="wkSrcT" style="width:auto">${opts.map(o => `<option value="${esc(o.t.id)}" ${o.t.id === stSrc.id ? "selected" : ""}>${esc(o.t.rr)} ${esc(tlab(o.t))}${o.t.page ? " · p. " + esc(o.t.page) : ""}${o.t.id === walkHome(stTbl) ? " (started from)" : ""}</option>`).join("")}</select></label>
+      ${cross ? `<div class="small" style="margin:0 0 8px;padding:6px 8px;background:var(--bg2,#f4f4f2);border-radius:4px"><div style="margin-bottom:4px">${esc(tlab(stTbl))} wasn't started from that table, so its trains' stops are put on this table's rows:</div>
+        <label class="row" style="gap:6px"><input type="radio" name="wkPlace" value="match" ${place === "match" ? "checked" : ""}> On this table's own station rows, matched by station (one station list printed for both directions, read down and read up)</label>
+        <label class="row" style="gap:6px"><input type="radio" name="wkPlace" value="half" ${place === "half" ? "checked" : ""}> As a new half of this table, with that table's stations (the other direction printed as its own half)</label>
+        <div class="muted" style="margin-top:4px">Matched by station, stops at stations this table doesn't list are left out; add those rows, then Add trains → “times at this table's stations only” fills them. A new half takes only the stations the ticked trains stop at.</div></div>` : ""}
       <p class="small muted" style="margin:0 0 8px">The trains ${esc(oShort)}'s ${esc(stSrc.rr)} ${esc(tlab(stSrc))} printed. Tick the ones this table prints; they come with their ${esc(oShort)} times, faint until checked. Trains this table prints that aren't here are added on the grid as usual.</p>
       <div class="row small" style="gap:10px;margin:0 0 6px"><button class="linkish" id="wkAll">Tick all</button><button class="linkish" id="wkNone">Clear</button></div>
       <p class="small muted" style="margin:0 0 6px">Other railroads' trains printed on it (connections and through cars) are ticked and come in as placeholders with no number: the old number is kept as a hint until that railroad's table here shows which train it is. Untick “placeholder” to bring one in with its old number.</p>
@@ -5456,7 +5503,7 @@ async function renderTableWalk(el, src, r) {
   if ($("wkPrev")) $("wkPrev").onclick = () => { if (rrFreightOn(prevRR, onDate, src.id)) back(); else { LS.set("walkRR", prevRR.id); walkStep = null; renderRailroads(); } };
   const grid = tid => goTo({ source: src.id, table: tid, train: "", mode: "grid" });
   el.querySelectorAll("[data-wkgrid]").forEach(b => b.onclick = () => grid(b.dataset.wkgrid));
-  el.querySelectorAll("[data-wkmore]").forEach(b => b.onclick = () => { const t = S.tables.find(x => x.id === b.dataset.wkmore); walkStep = { rid: r.id, tid: t.id, from: t.carriedFrom.table || t.id }; renderTableWalk(el, src, r); });
+  el.querySelectorAll("[data-wkmore]").forEach(b => b.onclick = () => { const t = S.tables.find(x => x.id === b.dataset.wkmore); walkStep = { rid: r.id, tid: t.id, from: walkHome(t) || opts[0]?.t.id }; renderTableWalk(el, src, r); });
   if (S.viewOnly) return;
   if ($("wkFrom")) {
     // line name and ends guessed from the table name (guessLine, as Tables and lines does), until typed over
@@ -5503,9 +5550,17 @@ async function renderTableWalk(el, src, r) {
       const ids = new Set([...el.querySelectorAll("[data-wkpick]:checked:not(:disabled)")].map(c => c.dataset.wkpick));
       $("wkAddTr").disabled = true;
       const ph = new Set([...el.querySelectorAll("[data-wkph]:checked")].map(c => c.dataset.wkph).filter(x => ids.has(x)));
-      if (ids.size) await carryTrainsInto(other, stSrc, stTbl.id, ids, { mode: "start", asRR: stSrc.rr !== r.abbrev ? r.abbrev : "", unconf: true, asPh: ph });
+      let rowMap = null, dropped = 0;
+      if (ids.size && cross) { const pl = el.querySelector("[name=wkPlace]:checked")?.value || "match"; LS.set("wkPlace", pl);
+        const f = await crossRowMap(stSrc, stTbl, stTrains.filter(o => ids.has(o.id)), pl); rowMap = (o, s) => { const n = f(o, s); if (!n) dropped++; return n; }; }
+      else if (ids.size) { // the table it was started from: same row ids, except rows taken off here since (matched by station instead)
+        const have = new Set((tableById(stTbl.id)?.rows || []).map(x => x.rid)), f = await crossRowMap(stSrc, tableById(stTbl.id) || stTbl, stTrains.filter(o => ids.has(o.id)), "match");
+        rowMap = (o, s) => { const n = have.has(s.rid) ? s.rid : f(o, s); if (!n) dropped++; return n; }; }
+      if (ids.size) await carryTrainsInto(other, stSrc, stTbl.id, ids, { mode: "start", asRR: stSrc.rr !== r.abbrev ? r.abbrev : "", unconf: true, asPh: ph, rowMap });
+      if (dropped) notice(`${dropped} stop${dropped === 1 ? "" : "s"} at stations ${esc(tlab(stTbl))} doesn't list ${dropped === 1 ? "was" : "were"} left out. Add those station rows, then Add trains → “times at this table's stations only” brings them in.`);
       walkStep = null; LS.set("walkBack", r.id); grid(stTbl.id);
     };
+    if ($("wkSrcT")) $("wkSrcT").onchange = e => { walkStep = { ...walkStep, from: e.target.value }; renderTableWalk(el, src, r); };
     $("wkSkip").onclick = () => { walkStep = null; LS.set("walkBack", r.id); grid(stTbl.id); };
   }
 }
@@ -5899,7 +5954,7 @@ async function carryTable(src, t, mode, page, date, rr0, opts = {}) {
   return carryTrainsInto(src, t, tid, opts.only || null, { mode, asRR, unconf });
 }
 // a table's trains from another guide, onto table tid here (all of them, or only those picked: the walk picks them one table at a time)
-async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", unconf = true, asPh = null } = {}) {
+async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", unconf = true, asPh = null, rowMap = null } = {}) {
   const d = carryCache.get(src.id); if (!d) return 0;
   const picked = o => !only || only.has(o.id) || (o.copyOf && only.has(o.copyOf));
   const ids = [];
@@ -5913,8 +5968,11 @@ async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", u
     const have0 = trainDoc(o.id), split = have0 && !have0._deleted && trRR(have0) !== rrHere;
     const id = split ? `${o.id}-${String(rrHere).replace(/[^A-Za-z0-9]/g, "")}` : o.id;
     if (trainDoc(id)?.tables?.[tid]) continue;   // already on this table
-    const stops = (o.stops || []).filter(s => s.tableId === t.id).map(s => { const c = structuredClone(s); c.tableId = tid; if (unconf && (c.arr || c.dep || c.pass)) c.unconf = true; return c; });
+    // from a table this one wasn't started from (the other direction, Dylan Dec 27): its row ids are put on this table's rows
+    const rmap = new Map(), rowOf = s => { if (!rowMap) return s.rid; if (!rmap.has(s.rid)) rmap.set(s.rid, rowMap(o.copyOf ? (d.trains.find(x => x.id === o.copyOf) || o) : o, s)); return rmap.get(s.rid); };
+    const stops = (o.stops || []).filter(s => s.tableId === t.id && rowOf(s)).map(s => { const c = structuredClone(s); c.tableId = tid; c.rid = rowOf(s); if (unconf && (c.arr || c.dep || c.pass)) c.unconf = true; return c; });
     const entry = { ...structuredClone(e), status: mode === "same" ? "added" : "adding" };
+    if (rowMap) { if (entry.onlyRows) entry.onlyRows = entry.onlyRows.map(x => rowOf({ rid: x })).filter(Boolean); if (entry.cellMarks) entry.cellMarks = Object.fromEntries(Object.entries(entry.cellMarks).map(([k, v]) => [rowOf({ rid: k }), v]).filter(([k]) => k)); }
     const have = trainDoc(id);
     if (have && !have._deleted) { const w = edit(id); w.tables = { ...(w.tables || {}), [tid]: entry }; w.stops = [...(w.stops || []).filter(s => s.tableId !== tid), ...stops]; }
     else {
