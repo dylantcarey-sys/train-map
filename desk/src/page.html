@@ -4056,6 +4056,22 @@ async function exportCSV() {
 const MAP_TEMPLATE = /*MAPTPL*/;
 // the online map on GitHub Pages; its built-in trains are refreshed from this Desk when Claude updates the repo
 const MAP_URL = "https://dylantcarey-sys.github.io/train-map/";
+// The Desk can't reach GitHub: "Update the online map" leaves a request in mapupdate/request, and the scheduled map task
+// (scripts/map_job, CLAUDE.md "Online map updates") rebuilds index.html and writes mapupdate/status when it's done.
+async function requestMapUpdate() {
+  try { await S.db.doc("mapupdate/request").set({ at: new Date().toISOString(), source: S.sourceId || "" }); notice("Update requested: the online map will be rebuilt the next time the scheduled task runs (every few hours)."); showMapUpdateStatus(); }
+  catch (e) { notice("Couldn't ask for an update: " + esc(e?.message || e)); }
+}
+async function showMapUpdateStatus() {
+  const b = $("hMapUp"); if (!b) return;
+  try {
+    const [rq, st] = await Promise.all([S.db.doc("mapupdate/request").get(), S.db.doc("mapupdate/status").get()]);
+    const r = rq.exists ? rq.data() : null, t = st.exists ? st.data() : null, fmt = x => new Date(x).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const pending = r?.at && (!t?.builtAt || r.at > t.builtAt);
+    b.textContent = pending ? "Online map update requested…" : "Update the online map";
+    b.title = (pending ? `Requested ${fmt(r.at)}; waiting for the scheduled task. ` : "") + (t?.builtAt ? `Online map last rebuilt ${fmt(t.builtAt)}${t.note ? " (" + t.note + ")" : ""}. ` : "") + "The scheduled task checks every few hours and also rebuilds when a railroad is newly marked done in the Guide sheet.";
+  } catch (e) { /* status is a nicety */ }
+}
 async function downloadMap() {
   if (!S.dl) { notice("Downloads aren't available in this view."); return; }
   notice("Building the map…");
@@ -7025,7 +7041,7 @@ async function renderHome() {
     ${attn.length ? `<div class="card"><h2>Needs a look (${attn.length})</h2><ul class="attn">${attn.slice(0, 40).join("")}</ul>${attn.length > 40 ? `<div class="small muted">…and ${attn.length - 40} more</div>` : ""}</div>` : ""}
     ${srcBlocks || ""}${sumBlocks}
     <div class="card"><h2>Other tools</h2><div class="row" style="gap:8px;flex-wrap:wrap">
-      <button id="hRailroads">Railroads</button><button id="hStations">Station list and new stations</button><a id="hMap" class="btn primary" href="https://dylantcarey-sys.github.io/train-map/" target="_blank" rel="noopener">Open the train map</a><button id="hMapDl" ${S.dl ? "" : "disabled"} title="A copy of the map with everything entered up to this minute">Download map with today's entries</button><button id="hExport" ${S.dl ? "" : "disabled"}>Export CSV</button><button id="hBackup" class="ghost" ${S.dl ? "" : "disabled"}>Backup (JSON)</button><button id="hAddSource" class="ghost">Add a source</button><button id="hRefresh" class="ghost">Refresh this summary</button><button id="hTidy" class="ghost" title="Rewrites this guide's trains without blank fields, so they take less room and load faster. Nothing you see changes.">Tidy storage</button></div></div>`;
+      <button id="hRailroads">Railroads</button><button id="hStations">Station list and new stations</button><a id="hMap" class="btn primary" href="https://dylantcarey-sys.github.io/train-map/" target="_blank" rel="noopener">Open the train map</a><button id="hMapUp" ${S.viewOnly ? "disabled" : ""} title="Asks for the online map (GitHub) to be rebuilt from everything entered now. A scheduled task checks every few hours, and also rebuilds when a railroad is newly marked done in the Guide sheet.">Update the online map</button><button id="hMapDl" class="ghost" ${S.dl ? "" : "disabled"} title="Saves an HTML file of the map with everything entered up to this minute, to open on this computer">Save a copy of the map (HTML file)</button><button id="hExport" ${S.dl ? "" : "disabled"}>Export CSV</button><button id="hBackup" class="ghost" ${S.dl ? "" : "disabled"}>Backup (JSON)</button><button id="hAddSource" class="ghost">Add a source</button><button id="hRefresh" class="ghost">Refresh this summary</button><button id="hTidy" class="ghost" title="Rewrites this guide's trains without blank fields, so they take less room and load faster. Nothing you see changes.">Tidy storage</button></div></div>`;
   el.querySelectorAll("[data-go]").forEach(b => b.onclick = () => goTo(JSON.parse(b.dataset.go)));
   const openRR = (source, id) => { const show = () => { rrSel = id; LS.set("rrSel", id); LS.set("rrTab", "g:" + source); rrStats = null; showPage("railroads"); }; if (source !== S.sourceId) goTo({ source, then: show }); else show(); };
   el.querySelectorAll("[data-gorr]").forEach(b => b.onclick = () => { const o = JSON.parse(b.dataset.gorr); openRR(o.source, o.rr); });
@@ -7045,7 +7061,7 @@ async function renderHome() {
   $("hStations").onclick = () => $("btnStations").click(); $("hRailroads").onclick = () => showPage("railroads"); if ($("hNewSt")) $("hNewSt").onclick = () => $("btnStations").click();
   el.querySelectorAll("[data-opensrc]").forEach(b => b.onclick = () => { S.sourceId = b.dataset.opensrc; LS.set("source", S.sourceId); S.tableId = ""; subscribeSource(); setTimeout(renderHome, 1500); });
   if ($("hTidy")) $("hTidy").onclick = tidyStorage;
-  $("hExport").onclick = exportCSV; $("hMapDl").onclick = downloadMap; $("hBackup").onclick = exportJSON; $("hAddSource").onclick = () => $("btnAddSource").click(); $("hRefresh").onclick = renderHome;
+  $("hExport").onclick = exportCSV; $("hMapDl").onclick = downloadMap; $("hMapUp").onclick = requestMapUpdate; showMapUpdateStatus(); $("hBackup").onclick = exportJSON; $("hAddSource").onclick = () => $("btnAddSource").click(); $("hRefresh").onclick = renderHome;
 }
 
 // ---------- start ----------
