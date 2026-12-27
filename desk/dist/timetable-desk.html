@@ -5291,7 +5291,7 @@ async function renderConsistSheet(el, src, r) {
     <datalist id="carTypesC">${CAR_TYPES.map(c => `<option value="${esc(c)}">`).join("")}</datalist>
     <label class="row small" style="gap:6px;margin:8px 0 0"><input type="checkbox" id="csOnlyEmpty" ${LS.get("csOnlyEmpty", false) ? "checked" : ""}> Only trains with no cars yet</label></div>
     ${trs.filter(t => !LS.get("csOnlyEmpty", false) || !(t.equipment || []).some(e => e.type || e.desc)).map(t => `<div class="card cs-train" data-cstrain="${esc(t.id)}" style="padding:8px 12px">
-      <div class="row" style="gap:10px;align-items:baseline;flex-wrap:wrap"><b>${esc(trLabel(t))}</b>${nameAfter(t) ? `<span>${esc(nameAfter(t))}</span>` : ""}<span class="small muted">${esc([t.frequency || "Daily", ends(t)].filter(Boolean).join(" · "))}</span>${t.eqUnconf ? `<span class="pill" title="Copied with the train from another guide">not checked</span><button class="linkish small" data-csok="${esc(t.id)}">✓ Same as printed</button>` : ""}
+      <div class="row" style="gap:10px;align-items:baseline;flex-wrap:wrap"><b>${esc(trLabel(t))}</b><input data-csname="${esc(t.id)}" value="${esc(t.trainName || "")}" placeholder="Train name" autocomplete="off" aria-label="Train name" style="width:16em" ${(t.names || []).length ? `readonly title="Set from the train's shared names (its record)"` : `title="The train's name, when the equipment page names it"`}><span class="small muted">${esc([t.frequency || "Daily", ends(t)].filter(Boolean).join(" · "))}</span>${t.eqUnconf ? `<span class="pill" title="Copied with the train from another guide">not checked</span><button class="linkish small" data-csok="${esc(t.id)}">✓ Same as printed</button>` : ""}
         <span style="margin-left:auto" class="row small"><select data-cscopy="${esc(t.id)}" style="width:auto" aria-label="Copy cars from"><option value="">Copy cars from…</option>${trs.filter(x => x.id !== t.id && (x.equipment || []).length).map(x => `<option value="${esc(x.id)}">${esc(trLabel(x))}${nameAfter(x) ? " " + esc(nameAfter(x)) : ""}</option>`).join("")}</select></span></div>
       <table class="sheet small" style="margin-top:4px"><tbody>${(t.equipment || []).map((e, i) => carRow(t, e, i)).join("")}</tbody></table>
       <button class="small-btn" data-csadd="${esc(t.id)}" style="margin-top:4px">＋ Car</button></div>`).join("") || `<div class="card small muted">No trains of ${esc(rrLabel(r))} in ${esc(src.name)} yet.</div>`}`;
@@ -5303,6 +5303,11 @@ async function renderConsistSheet(el, src, r) {
   $("csBack").onclick = () => { LS.set("rrView", "list"); rrSel = r.id; LS.set("rrSel", r.id); LS.set("rrTab", "g:" + src.id); renderRailroads(); };
   $("csOnlyEmpty").onchange = e => { LS.set("csOnlyEmpty", e.target.checked); renderConsistSheet(el, src, r); };
   el.querySelectorAll("[data-csadd]").forEach(b => b.onclick = () => addCar(b.dataset.csadd));
+  // a train's name, when only the equipment page prints it (Dylan, Dec 26): saved as its trainName, shown on every table
+  el.querySelectorAll("[data-csname]").forEach(inp => {
+    inp.addEventListener("input", () => { if (inp.readOnly) return; const id = inp.dataset.csname, w = edit(id); if (inp.value.trim()) w.trainName = inp.value; else w.trainName = ""; save(id); renderTrainList(); });
+    inp.addEventListener("keydown", e => { if (e.key !== "Enter") return; e.preventDefault(); const card = inp.closest("[data-cstrain]"); const first = card?.querySelector("[data-cq='type']"); if (first) first.focus(); else addCar(inp.dataset.csname); });
+  });
   el.querySelectorAll("[data-csok]").forEach(b => b.onclick = async () => { delete edit(b.dataset.csok).eqUnconf; await flushMany([b.dataset.csok]); redraw(); });
   el.querySelectorAll("[data-cscopy]").forEach(sel => sel.onchange = () => { const from = trainDoc(sel.value); if (!from) return; const id = sel.dataset.cscopy; list(id).push(...structuredClone(from.equipment || [])); save(id); redraw(id); });
   el.querySelectorAll("tr[data-ct]").forEach(tr => {
@@ -7398,7 +7403,7 @@ function renderTableView(el, t) {
     hits.forEach(s => { if (s.mark) used.add(s.mark); });
     const pm = hits.some(s => !s.pass && Core.isPM(s.dep || s.arr));
     const allRef = hits.every(s => s.derived);
-    return `<td class="tv-t ${pm ? "pm" : ""} ${allRef ? "tv-ref" : ""}" ${allRef ? `title="${esc("From " + hits[0].fromLabel)}"` : ""}>${hits.map(s => esc(Core.formatCell12(s))).join(" / ")}</td>`;
+    return `<td class="tv-t ${pm ? "pm" : ""} ${allRef ? "tv-ref" : ""}" ${allRef ? `title="${esc("From " + hits[0].fromLabel)}"` : ""}>${[...new Set(hits.map(s => Core.formatCell12(s)))].map(esc).join(" / ")}</td>`;
   };
   // the column heading: the train name(s) once, then each train's number (with its railroad when it isn't this table's)
   const noOf = tr => tr.placeholder && !tr.trainNo ? `Unnumbered ${trRR(tr)} train${tr.description ? ": " + tr.description : ""}` : `${trRR(tr) !== t.rr ? trRR(tr) + " " : ""}No. ${(tr.copyOf && tr.tables?.[t.id]?.printedAs) || tr.trainNo || "?"}`;
