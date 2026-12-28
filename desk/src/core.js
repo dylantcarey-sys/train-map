@@ -264,6 +264,9 @@ const Core = (() => {
   // same station at different times is reported as a conflict (the first table's times are kept).
   // tzOff(stop) -> minutes to add to local time to get Eastern time (CT +60, MT +120, PT +180, AT -60)
   function mergeStops(groups, tzOff = () => 0) {
+    // stops in force on different dates (since/until on the stop, Dylan Dec 28: PC 115's Philadelphia–Washington times on Table 14 until
+    // December 13, 1968 and Table 13's from December 14) are never the same stop: both stay in the run, each with its dates
+    const overlap = (p, q) => { const lo = [p.since || "", q.since || ""].sort()[1], hi = [p.until || "9999", q.until || "9999"].sort()[0]; return lo <= hi; };
     let merged = []; const conflicts = [];
     // tzOff.zone(stop) names a stop's zone; each merged time keeps the zone of the stop it came from (_arrTz/_depTz),
     // so a station where the zone changes (North Platte: in on Central time, out on Mountain) reads both right
@@ -342,7 +345,7 @@ const Core = (() => {
         const t = x.t == null ? null : x.t + run;
         // a Table-only stop (disp) gives way to a real stop at the same station on another table (Dylan, Dec 26: NH 187's Bridgeport
         // 4:26 on Tables 1 and 2 is Table only; Tables 3 and 9 print 4:31): it never becomes the run's stop while a real one is there
-        const dm = merged.find(m => m.gi !== gi && m.s.stationId === x.s.stationId && !!m.s.disp !== !!x.s.disp && (m.t == null || t == null || Math.abs(m.t - t) < 360));
+        const dm = merged.find(m => m.gi !== gi && m.s.stationId === x.s.stationId && overlap(m.s, x.s) && !!m.s.disp !== !!x.s.disp && (m.t == null || t == null || Math.abs(m.t - t) < 360));
         if (dm) {
           if (x.s.disp) { if (x.s._k != null) (dm.s._ks ||= []).push(x.s._k); continue; }
           const ks = [...(dm.s._ks || []), ...(dm.s._k != null ? [dm.s._k] : [])];
@@ -350,7 +353,7 @@ const Core = (() => {
           continue;
         }
         // only stops from other tables are matched up: a station listed twice on one table (in and out of a junction, or arr. and lve. rows) is two stops
-        const same = merged.find(m => m.gi !== gi && m.s.stationId === x.s.stationId && (m.t == null || t == null || Math.abs(m.t - t) <= 1 ||
+        const same = merged.find(m => m.gi !== gi && m.s.stationId === x.s.stationId && overlap(m.s, x.s) && (m.t == null || t == null || Math.abs(m.t - t) <= 1 ||
           (x.s.arr && m.s.arr && Math.abs(toMin(x.s.arr) - toMin(m.s.arr)) <= 1) || (x.s.dep && m.s.dep && Math.abs(toMin(x.s.dep) - toMin(m.s.dep)) <= 1) || halves(m, x.s, t)));
         if (same) {
           const a = same.s, b = x.s;
@@ -377,7 +380,7 @@ const Core = (() => {
           if (same.t == null) same.t = t;
           continue;
         }
-        const near = merged.find(m => m.gi !== gi && m.s.stationId === x.s.stationId);
+        const near = merged.find(m => m.gi !== gi && m.s.stationId === x.s.stationId && overlap(m.s, x.s));
         if (near && t != null && near.t != null && Math.abs(near.t - t) < 360) {
           if (x.s._k != null) (near.s._ks ||= []).push(x.s._k);
           const old = { arr: near.s.arr, dep: near.s.dep, from: near.from[0] };
