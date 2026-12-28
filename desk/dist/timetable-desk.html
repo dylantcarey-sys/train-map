@@ -1626,7 +1626,23 @@ const trainsInTable = () => [...new Set([...S.trains.keys(), ...S.work.keys()])]
 // a repeat column (PC 147 printed twice on RF&P Table 1, once for each connection): a record with no stops of its own that shows its train's times on the tables it's on.
 // It's display only: the export and the problem checks skip it, and its times are edited in the train's own column.
 // cellMarks {rid: mark}: the marks as printed in this repeat column, in place of the train's own (AT&SF Table 4: "□ On Train 23 Barstow to Los Angeles" in No. 1's column)
-const withCopy = t => { if (!t.copyOf) return t; const o = trainDoc(t.copyOf); return o && !o._deleted ? { ...t, progress: o.progress, stops: (o.stops || []).filter(s => t.tables?.[s.tableId] && (!t.tables[s.tableId].onlyRows || t.tables[s.tableId].onlyRows.includes(s.rid))).map(s => { const cm = t.tables[s.tableId].cellMarks; return cm && s.rid in cm ? { ...s, mark: cm[s.rid] } : s; }) } : t; };   // onlyRows: a repeat column that shows only part of the run
+// a repeat column's stops are the original's on this table: onlyRows (rows it shows), cellMarks (its own marks), and rowFrom
+// {row here: the original's row}, for the same time printed again on another row of that station (61/62 at Buffalo and Albany
+// printed twice on the TH&B table, once for New York and once for Boston; Dylan, Dec 28)
+const withCopy = t => { if (!t.copyOf) return t; const o = trainDoc(t.copyOf); if (!o || o._deleted) return t;
+  const out = [];
+  for (const s of o.stops || []) { const e = t.tables?.[s.tableId]; if (!e) continue;
+    const put = rid => { const cm = e.cellMarks, x = rid === s.rid ? s : { ...s, rid }; out.push(cm && rid in cm ? { ...x, mark: cm[rid] } : x); };
+    if (!e.onlyRows || e.onlyRows.includes(s.rid)) put(s.rid);
+    for (const [r, from] of Object.entries(e.rowFrom || {})) if (from === s.rid && r !== s.rid && (!e.onlyRows || e.onlyRows.includes(r))) put(r); }
+  return { ...t, progress: o.progress, stops: out }; };
+// a stop the train made only for part of the time (Dylan, Dec 28: PC 72 stopped at Amsterdam until Oct 26, 1968, per Table 9 of
+// September 1968; the October 27 tables drop it): since/until are ISO dates on the stop. The Whole run shows them; the map export
+// leaves the stop out when the guide's date (the first of its month) is outside them
+const isoShort = iso => iso ? new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }) : "";
+const stopDatesText = s => s?.since && s?.until ? `${isoShort(s.since)} to ${isoShort(s.until)}` : s?.until ? `until ${isoShort(s.until)}` : s?.since ? `from ${isoShort(s.since)}` : "";
+const guideDay = src => /^\d{4}-\d{2}-\d{2}/.test(src?.kind === "company" ? src.date : "") ? src.date.slice(0, 10) : /^\d{4}-\d{2}/.test(src?.date || "") ? src.date.slice(0, 7) + "-01" : "";   // a railroad's own timetable: its own date
+const inEffect = (s, day) => !day || ((!s.until || s.until >= day) && (!s.since || s.since <= day));
 
 function subscribeSource() {
   if (S.sourceId) loadRRPages(S.sourceId).then(() => { if (S.page === "trains") renderTrainsPage(); else if (S.page === "desk") renderTrainList(); });
@@ -2376,7 +2392,7 @@ function combinedRunHTML(tr) {
     const mean1 = m => { for (const t of ts) { const v = markMeaning1(t, m); if (v) return v; } for (const t of ts) { const v = markMeaning(t, m); if (v) return v; } return ""; };
     const means = s.mark ? [...new Set((splitMarks(t0, s.mark).length ? splitMarks(t0, s.mark) : [s.mark]).map(mean1).filter(v => v && v.toLowerCase() !== fq.toLowerCase()))] : [];   // ("* Daily" on a daily train says nothing)
     const st = S.stById.get(s.stationId);
-    return `<tr class="${confAt.has(s.stationId) ? "bad" : ""}"><td class="small muted">${i + 1}</td><td>${st ? `${esc(st.name)}<span class="stx muted"> (${esc([st.town, st.state].filter(Boolean).join(", "))})</span>` : esc(stLabel(s.stationId))}${i === 0 ? ' <span class="small muted">start</span>' : i === list.length - 1 ? ' <span class="small muted">end</span>' : ""}</td>
+    return `<tr class="${confAt.has(s.stationId) ? "bad" : ""}"><td class="small muted">${i + 1}</td><td>${st ? `${esc(st.name)}<span class="stx muted"> (${esc([st.town, st.state].filter(Boolean).join(", "))})</span>` : esc(stLabel(s.stationId))}${stopDatesText(s) ? ` <span class="small" style="color:var(--warn,#b45309)" title="${esc(s.datesNote || "")}">${esc(stopDatesText(s))}</span>` : ""}${i === 0 ? ' <span class="small muted">start</span>' : i === list.length - 1 ? ' <span class="small muted">end</span>' : ""}</td>
       <td class="t ${Core.isPM(s.arr) ? "pm" : ""}">${s.pass ? "—" : esc(Core.fmt12(s.arr || ""))}</td><td class="t ${Core.isPM(s.dep) ? "pm" : ""}">${s.pass ? "" : esc(Core.fmt12(s.dep || ""))}</td>
       ${hasDays ? `<td class="small">${esc(dayOf(s))}</td>` : ""}<td class="small mkm">${means.map(esc).join("<br>")}${s.mark && !means.length ? `<span class="muted" title="Mark ${esc(s.mark)} isn't in its table's marks">(mark ${esc(s.mark)})</span>` : ""}</td>
       ${secs.length ? `<td class="small">${esc(s.section || "all")}</td>` : ""}
@@ -2660,8 +2676,25 @@ function stopRow(s, i, eff, t, extra, secs) {
     <td class="tzcol"><select data-k="tz" class="${s.tz ? "" : "tz-auto"} ${!s.tz && !autoTz ? "need" : ""}" aria-label="Time zone"><option value="">${autoTz ? autoTz + " auto" : "?"}</option>${TZS.map(z => `<option ${z === s.tz ? "selected" : ""}>${z}</option>`).join("")}</select></td>
     ${extra ? `<td class="dayscell"><span class="row" style="gap:2px;flex-wrap:nowrap;align-items:center">${freqSelect(s.days || "", true, `data-k="days" aria-label="Days"`)}<button class="ghost daycopy" data-act="daysup" title="Use these days for every stop before this one">⇡</button><button class="ghost daycopy" data-act="daysdown" title="Use these days for every stop after this one">⇣</button></span></td>` : ""}
     ${secs ? `<td class="seccol"><input data-k="section" list="secList" value="${esc(s.section || "")}" placeholder="whole train" autocomplete="off" aria-label="Section"></td>` : ""}
-    <td class="rowbtns"><button class="ghost rolebtn ${s.origin ? "on" : ""}" data-act="start" aria-pressed="${!!s.origin}" title="${s.origin ? "This is the train's starting station (click to clear)" : "Mark as the train's starting station"}">Start</button><button class="ghost rolebtn ${s.terminus ? "on" : ""}" data-act="end" aria-pressed="${!!s.terminus}" title="${s.terminus ? "This is the train's ending station (click to clear)" : "Mark as the train's ending station"}">End</button><button class="ghost rolebtn ${s.disp ? "on" : ""}" data-act="disp" aria-pressed="${!!s.disp}" title="${s.disp ? "Shown on the table only, left off the map (click to put it on the map)" : "Show this stop on the table only and leave it off the map"}">Table only</button><button class="ghost rolebtn ${s.timeIgnored ? "on" : ""}" data-act="tign" aria-pressed="${!!s.timeIgnored}" title="${s.timeIgnored ? "The printed time is kept but marked as inconsistent with the Guide: the map ignores it and passes through at the average speed between the stops either side, with a one-minute stop (click to use the time again)" : "The printed time can't be right (faster than the line could run, say): keep it as printed, but have the map ignore it and pass through at the average speed, with a one-minute stop"}">Time off</button><button class="ghost" data-act="up" title="Move up" aria-label="Move up">↑</button><button class="ghost" data-act="ins" title="Insert a stop above" aria-label="Insert above">＋</button><button class="ghost danger" data-act="del" title="Remove stop" aria-label="Remove stop">✕</button></td>
+    <td class="rowbtns"><button class="ghost rolebtn ${s.origin ? "on" : ""}" data-act="start" aria-pressed="${!!s.origin}" title="${s.origin ? "This is the train's starting station (click to clear)" : "Mark as the train's starting station"}">Start</button><button class="ghost rolebtn ${s.terminus ? "on" : ""}" data-act="end" aria-pressed="${!!s.terminus}" title="${s.terminus ? "This is the train's ending station (click to clear)" : "Mark as the train's ending station"}">End</button><button class="ghost rolebtn ${s.disp ? "on" : ""}" data-act="disp" aria-pressed="${!!s.disp}" title="${s.disp ? "Shown on the table only, left off the map (click to put it on the map)" : "Show this stop on the table only and leave it off the map"}">Table only</button><button class="ghost rolebtn ${s.timeIgnored ? "on" : ""}" data-act="tign" aria-pressed="${!!s.timeIgnored}" title="${s.timeIgnored ? "The printed time is kept but marked as inconsistent with the Guide: the map ignores it and passes through at the average speed between the stops either side, with a one-minute stop (click to use the time again)" : "The printed time can't be right (faster than the line could run, say): keep it as printed, but have the map ignore it and pass through at the average speed, with a one-minute stop"}">Time off</button><button class="ghost rolebtn ${s.since || s.until ? "on" : ""}" data-act="dates" title="${s.since || s.until ? esc("Made " + stopDatesText(s) + " (click to change)") : "Made only for part of the time: the dates this stop applied (a stop a newer table drops, say)"}">${s.since || s.until ? esc(stopDatesText(s)) : "Dates"}</button><button class="ghost" data-act="up" title="Move up" aria-label="Move up">↑</button><button class="ghost" data-act="ins" title="Insert a stop above" aria-label="Insert above">＋</button><button class="ghost danger" data-act="del" title="Remove stop" aria-label="Remove stop">✕</button></td>
   </tr>`;
+}
+// the dates a stop applied (Dylan, Dec 28): suggests "until" the day before the first newer table of this train that has the station
+// on its rows but no stop of this train there
+function stopDatesDialog(w, list, i) {
+  const st = list[i], t0 = tableById(st.tableId), d0 = t0?.tableDate || "";
+  const later = Object.keys(w.tables || {}).map(tableById).filter(t => t && t.id !== st.tableId && t.tableDate && t.tableDate > d0 && (t.rows || []).some(r => r.stationId === st.stationId) && !(w.stops || []).some(x => x.tableId === t.id && x.stationId === st.stationId)).sort((a, b) => a.tableDate.localeCompare(b.tableDate));
+  const dayBefore = iso => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+  const sug = later[0] ? { until: dayBefore(later[0].tableDate), why: `${tlab(later[0])} (dated ${later[0].tableDateText || isoShort(later[0].tableDate)}) doesn't print ${S.stById.get(st.stationId)?.name || "this station"}` } : null;
+  dialog(`<h2>Dates this stop applied</h2><p class="small muted">${esc(S.stById.get(st.stationId)?.name || st.stationId)} on ${esc(tlab(t0))}${t0?.tableDateText ? " (dated " + esc(t0.tableDateText) + ")" : ""}. Leave both blank for a stop made all the time. The Whole run shows the dates; the map leaves the stop out when the guide's date is outside them.</p>
+    <label class="f"><span>From (first day it stopped)</span><input id="dSince" type="date" value="${esc(st.since || "")}"></label>
+    <label class="f"><span>Until (last day it stopped)</span><input id="dUntil" type="date" value="${esc(st.until || "")}"></label>
+    ${sug ? `<p class="small">Suggested: until ${esc(isoShort(sug.until))}, since ${esc(sug.why)}. <button type="button" class="small-btn" id="dSugUntil">Use it</button></p>` : ""}
+    <label class="f"><span>Note (optional)</span><input id="dDNote" value="${esc(st.datesNote || "")}" placeholder="e.g. Stop dropped in the October 27, 1968 timetable" autocomplete="off"></label>`, "Save", () => {
+    const a = $("dSince").value, b = $("dUntil").value; if (a && b && a > b) return "From has to be on or before Until.";
+    for (const [k, v] of [["since", a], ["until", b], ["datesNote", $("dDNote").value.trim()]]) { if (v) st[k] = v; else delete st[k]; }
+    setTableStops(w, list); renderEntry(); });
+  if ($("dSugUntil")) $("dSugUntil").onclick = () => { $("dUntil").value = sug.until; if (!$("dDNote").value) $("dDNote").value = `Not on ${tlab(later[0])} (${later[0].tableDateText || isoShort(later[0].tableDate)})`; };
 }
 // the train's last time before stop i, in its own stop order (24-hour), for settling am/pm
 function timeBefore(list, i) { const sec = list[i]?.section || ""; for (let j = i - 1; j >= 0; j--) { const x = list[j]; if (sec && x?.section && x.section !== sec) continue; if (x && !x.pass && (x.dep || x.arr)) return x.dep || x.arr; } return ""; }
@@ -2745,6 +2778,7 @@ function wireStopTable(id) {
     }
     if (b.dataset.act === "both") { bothSet.add(S.trainId + "|" + i); renderEntry(); const st = list[i], other = st.dep && !st.arr ? "arr" : "dep"; focusStop(i, other); return; }
     if (b.dataset.act === "disp") { const st = list[i]; if (st.disp) delete st.disp; else st.disp = true; setTableStops(w, list); renderEntry(); return; }
+    if (b.dataset.act === "dates") { stopDatesDialog(w, list, i); return; }
     if (b.dataset.act === "tign") { const st = list[i]; if (st.timeIgnored) delete st.timeIgnored; else st.timeIgnored = true; setTableStops(w, list); renderEntry(); return; }
     if (b.dataset.act === "del") { list.splice(i, 1); setTableStops(w, list); renderEntry(); }
     if (b.dataset.act === "ins") { list.splice(i, 0, { ...newStop(), tableId: S.tableId }); setTableStops(w, list); renderEntry(); focusStop(i); }
@@ -4755,7 +4789,8 @@ async function buildRows(only) {
     // a train in sections goes out as one run per section (shared stops plus that section's own), each with its own id
     const allSt = (tr.stops || []).filter(s => keys.includes(s.tableId)), secs = sectionNames(allSt);
     for (const sec of secs.length ? secs : [""]) {
-    const groups = keys.map(k => ({ key: k, stops: (tr.stops || []).filter(s => s.tableId === k && (!sec || !s.section || s.section === sec)) }));
+    const gDay = guideDay(src);   // a stop made only for part of the time is left out when the guide's date is outside it (Dylan, Dec 28)
+    const groups = keys.map(k => ({ key: k, stops: (tr.stops || []).filter(s => s.tableId === k && (!sec || !s.section || s.section === sec) && inEffect(s, gDay)) }));
     const { stops, conflicts } = Core.mergeStops(groups, tzOffFn(tables));
     zoneChangeFix(stops, tables);
     const eff = Core.effectiveTimes(stops);
@@ -6938,7 +6973,7 @@ function columnDialog(id, pick, st) {
   }).join("");
   const headNow = st.head.has(id) ? st.head.get(id) : (tr.tables[T].colName || "");
   // a repeat column's marks (Dylan, Dec 21): the train's own stop at a row, and the mark this column prints there
-  const origStop = rid => tr.copyOf ? (trainDoc(tr.copyOf)?.stops || []).find(s => s.tableId === T && s.rid === rid) : null;
+  const origStop = rid => { if (!tr.copyOf) return null; const src = tr.tables[T]?.rowFrom?.[rid] || rid; return (trainDoc(tr.copyOf)?.stops || []).find(s => s.tableId === T && s.rid === src) || null; };
   const markNow = rid => { const ex = st.extra.get(id), cm = ex && ex.cm !== undefined ? ex.cm : tr.tables[T].cellMarks; return cm && rid in cm ? cm[rid] : (origStop(rid)?.mark || ""); };
   // the choices on screen go into st (called before switching trains and before saving)
   const stash = () => {
@@ -7951,6 +7986,8 @@ function renderTableView(el, t) {
     const unNo = x => !!(x.unnumbered && !x.trainNo);
     if (!only && col.some(x => !unNo(x))) only = col.filter(x => !unNo(x));
     else if (only && only.some(x => !unNo(x))) only = only.filter(x => !unNo(x));
+    // a repeat column of a train already in this column (62's Boston half on the TH&B table, Dylan Dec 28) isn't named twice
+    { const ids = new Set(col.map(x => x.id)), dup = x => x.copyOf && ids.has(x.copyOf); if ((only || col).some(dup)) only = (only || col).filter(x => !dup(x)); }
     const named = only || col;
     const names = col.noHeading ? [] : col.heading ? [col.heading] : auto ? [auto] : [], fqs = new Set(named.map(x => x.frequency || "Daily"));
     // one frequency for the whole column when they all match; otherwise name the train it belongs to
