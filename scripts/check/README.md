@@ -12,5 +12,6 @@ For each batch of page photos. Everything works on local copies in `/home/claude
 6. **Edit** with `desklib.Guide`: `g.tr[id]`, `g.tb[id]`, `g.link`, `g.merge(placeholder, real)`, `g.note`, then `g.save()`. Each run adds to the saved edits.
 7. `verify "PC 13"`: problems that are new and gone, links left hanging, and pictures of the table (`shot_*.png`).
 8. `plan`: the writes in batches of 50, pinned to their versions, and the deletes. Check `presence/desk` first, send them, then load a fresh dump.
+9. `python3 scripts/check/gis_check.py`: stations whose served-by lacks the train's railroad for the guide's date. Add real ones to the GIS list (Project doc `claude/gis-changes-1968.md`).
 
 Save table data first; make any Desk code change afterwards, on its own.
