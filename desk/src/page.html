@@ -5594,7 +5594,7 @@ async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", u
     const entry = { ...structuredClone(e), status: mode === "same" ? "added" : "adding" };
     if (rowMap) { if (entry.onlyRows) entry.onlyRows = entry.onlyRows.map(x => rowOf({ rid: x })).filter(Boolean); if (entry.cellMarks) entry.cellMarks = Object.fromEntries(Object.entries(entry.cellMarks).map(([k, v]) => [rowOf({ rid: k }), v]).filter(([k]) => k)); }
     const have = trainDoc(id);
-    if (have && !have._deleted) { const w = edit(id); w.tables = { ...(w.tables || {}), [tid]: entry }; w.stops = [...(w.stops || []).filter(s => s.tableId !== tid), ...stops]; }
+    if (have && !have._deleted) { const w = edit(id); const own = ownRunStops(w, tid, stops); w.tables = { ...(w.tables || {}), [tid]: entry }; w.stops = [...(w.stops || []).filter(s => s.tableId !== tid), ...own]; }
     else {
       const others = Object.keys(o.tables || {}).filter(k => k !== t.id);
       const ki = Object.fromEntries(Object.entries(o.knownIssues || {}).filter(([k]) => !others.some(x => k.includes(x))));
@@ -5612,6 +5612,35 @@ async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", u
   }
   await flushMany([...new Set(ids)]);
   return ids.length;
+}
+// a train already entered in this guide (Dylan, Dec 27: "I shouldn't have to make the same correction on multiple tables"):
+// its stops on the new table take the times and signs it already has here (its run combined from its other tables), not the
+// other guide's; stations its run has that the other guide's table didn't give it are filled on this table's rows too.
+// Only stops at stations its run here doesn't have stay as copied (faint until checked).
+function ownRunStops(w, tid, copied) {
+  const keys = Object.keys(w.tables || {}).filter(k => k !== tid && tableById(k));
+  const run = keys.length ? Core.mergeStops(keys.map(k => ({ key: k, stops: (w.stops || []).filter(st => st.tableId === k && !st.disp) })), tzOffFn()).stops.filter(st => st.stationId && (st.arr || st.dep || st.pass || st.mark)) : [];
+  if (!run.length) return copied;
+  const byStation = new Map(); run.forEach((st, i) => { if (!byStation.has(st.stationId)) byStation.set(st.stationId, i); });
+  const own = (c, r) => { const x = { ...c }; delete x.unconf;
+    const arrRow = c.arr && !c.dep && !c.single, depRow = c.dep && !c.arr;
+    x.arr = depRow ? "" : (r.arr || (arrRow ? r.dep || "" : "")); x.dep = arrRow ? "" : (r.dep || (depRow ? r.arr || "" : ""));
+    if (!x.arr && !x.dep && (r.arr || r.dep)) { x.arr = r.arr || ""; x.dep = r.dep || ""; }
+    x.single = !!r.single && !arrRow && !depRow; x.pass = !!r.pass; x.mark = r.mark || ""; if (r.days) x.days = r.days; else delete x.days;
+    if (r.timeIgnored) x.timeIgnored = true; else delete x.timeIgnored; return x; };
+  const out = copied.map(c => byStation.has(c.stationId) ? own(c, run[byStation.get(c.stationId)]) : c);
+  // stations of its run on this table's rows that the copy didn't bring (in the half the train runs through)
+  const tb = tableById(tid);
+  if (tb) {
+    const haveSt = new Set(out.map(st => st.stationId)), rows = panelFor(tb, run.map(st => st.stationId), out.map(st => st.rid));
+    for (const r of rows) { if (r.divider || !r.stationId || haveSt.has(r.stationId) || !byStation.has(r.stationId)) continue;
+      const st = run[byStation.get(r.stationId)]; haveSt.add(r.stationId);
+      out.push({ ...newStop(), rid: r.rid, tableId: tid, stationId: r.stationId, tz: st.tz || "", arr: st.arr || "", dep: st.dep || "", single: !!st.single, pass: !!st.pass, mark: st.mark || "", ...(st.days ? { days: st.days } : {}) }); }
+  }
+  // travel order: its run's order; a copied stop its run doesn't have keeps its place after the copied stop before it
+  const order = new Map(run.map((st, i) => [st.stationId, i])); let last = -1;
+  const key = out.map((st, i) => { if (order.has(st.stationId)) { if (i < copied.length) last = order.get(st.stationId); return order.get(st.stationId); } return i < copied.length ? (last += 0.001) : 1e6; });
+  return out.map((st, i) => ({ st, i, k: key[i] })).sort((a, b) => (a.k - b.k) || ((a.st.arr && !a.st.dep ? 0 : 1) - (b.st.arr && !b.st.dep ? 0 : 1)) || a.i - b.i).map(x => x.st);
 }
 // through-car links between the two railroads' parts of one train, at the station they share: the part that ends there
 // runs on into the part that starts there. A link already typed with only the other train's number becomes this one.
