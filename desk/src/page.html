@@ -716,7 +716,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
     if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
     if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
     const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
-window.__deskHook = () => ({ isCommuter, commuterRule, commuterAuto, sbBuild, tableDialog, combinedRunHTML, trainDoc, columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+window.__deskHook = () => ({ isCommuter, isRegional, commuterRule, commuterAuto, sbBuild, tableDialog, combinedRunHTML, trainDoc, columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -1905,7 +1905,7 @@ function combinedRunHTML(tr) {
     const mean1 = m => { for (const t of ts) { const v = markMeaning1(t, m); if (v) return v; } for (const t of ts) { const v = markMeaning(t, m); if (v) return v; } return ""; };
     const means = s.mark ? [...new Set((splitMarks(t0, s.mark).length ? splitMarks(t0, s.mark) : [s.mark]).map(mean1).filter(v => v && v.toLowerCase() !== fq.toLowerCase()))] : [];   // ("* Daily" on a daily train says nothing)
     const st = S.stById.get(s.stationId);
-    return `<tr class="${confAt.has(s.stationId) ? "bad" : ""}"><td class="small muted">${i + 1}</td><td>${st ? `${esc(st.name)}<span class="stx muted"> (${esc([st.town, st.state].filter(Boolean).join(", "))})</span>` : esc(stLabel(s.stationId))}${stopDatesText(s) ? ` <span class="small" style="color:var(--warn,#b45309)" title="${esc(s.datesNote || "")}">${esc(stopDatesText(s))}</span>` : ""}${i === 0 ? ' <span class="small muted">start</span>' : i === list.length - 1 ? ' <span class="small muted">end</span>' : ""}</td>
+    return `<tr class="${confAt.has(s.stationId) ? "bad" : ""}"><td class="small muted">${i + 1}</td><td>${st ? `${esc(st.name)}<span class="stx muted"> (${esc([st.town, st.state].filter(Boolean).join(", "))})</span>` : esc(stLabel(s.stationId))}${stopDatesText(s) ? ` <span class="small" style="color:var(--warn,#b45309)" title="${esc(s.datesNote || "")}">${esc(stopDatesText(s))}</span>` : ""}${s.est ? ` <span class="small muted" title="Estimated: the Guide doesn't print this time, so the table leaves it out">estimated</span>` : ""}${i === 0 ? ' <span class="small muted">start</span>' : i === list.length - 1 ? ' <span class="small muted">end</span>' : ""}</td>
       <td class="t ${Core.isPM(s.arr) ? "pm" : ""}">${s.pass ? "—" : esc(Core.fmt12(s.arr || ""))}</td><td class="t ${Core.isPM(s.dep) ? "pm" : ""}">${s.pass ? "" : esc(Core.fmt12(s.dep || ""))}</td>
       ${hasDays ? `<td class="small">${esc(dayOf(s))}</td>` : ""}<td class="small mkm">${means.map(esc).join("<br>")}${s.mark && !means.length ? `<span class="muted" title="Mark ${esc(s.mark)} isn't in its table's marks">(mark ${esc(s.mark)})</span>` : ""}</td>
       ${secs.length ? `<td class="small">${esc(s.section || "all")}</td>` : ""}
@@ -1937,7 +1937,7 @@ function renderTrain(el, t, tr) {
       <label class="f" style="grid-column: span 2" title="Trains with other numbers that run together with this one as one train (BN 9, 25 and 31 between Chicago and St. Paul). Each keeps its own column on the tables; on the map they're one train where their times match."><span>Runs combined with</span><input id="fWith" value="${esc((tr.runsWith || []).join(", "))}" placeholder="Other numbers, e.g. 25, 31" autocomplete="off"></label>
       ${namesFieldHTML(tr)}
       <div class="f" style="grid-column: span 2"><span>Type of service</span><div class="tagbox">${TRAIN_TAGS.map(([k, l, d]) => `<label class="row small" style="gap:6px" title="${esc(d)}"><input type="checkbox" data-tag="${k}" ${(tr.tags || []).includes(k) ? "checked" : ""}> ${esc(l)} <span class="muted">(passengers and freight)</span></label>`).join("")}
-        <label class="row small" style="gap:6px" title="Automatic: about 100 miles or less, no name, special cars or through cars, and either ends in a big city (expresses too) or is a Monday through Friday local; or every table it's on is marked Commuter trains. The station boards can hide commuter trains.">Commuter train <select data-commuter="${esc(tr.id)}">${[["", `Automatic (${commuterAuto(tr) ? "yes" : "no"})`], ["y", "Yes"], ["n", "No"]].map(([v, l]) => `<option value="${v}" ${v === (typeof tr.commuter === "boolean" ? (tr.commuter ? "y" : "n") : "") ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>
+        <label class="row small" style="gap:6px" title="Automatic: about 100 miles or less, no name, special cars or through cars, and either ends in a big city (expresses too) or is a Monday through Friday local; or every table it's on is marked Commuter trains. Regional is only set by hand: longer than a commuter run but not intercity, like New York to Springfield or Chatham. The station boards can hide either kind.">Commuter or regional <select data-commuter="${esc(tr.id)}">${[["", `Automatic (${commuterAuto(tr) ? "commuter" : "neither"})`], ["y", "Commuter"], ["r", "Regional"], ["n", "Neither"]].map(([v, l]) => `<option value="${v}" ${v === (isRegional(tr) ? "r" : typeof tr.commuter === "boolean" ? (tr.commuter ? "y" : "n") : "") ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>
     </div>
     ${whole ? `<h3 class="runhead">Whole run <span class="small muted">combined from ${Object.keys(tr.tables || {}).filter(k => tableById(k)).length} table${Object.keys(tr.tables || {}).filter(k => tableById(k)).length === 1 ? "" : "s"}. To enter or fix stops, pick a table above (or click a table in <b>Printed on</b>).</span></h3>${(() => { const c = tblDoneCount(tr); if (tr.copyOf || c.n < 2 || !c.open.length) return ""; return `<p class="small openon"><b>Done on ${c.d} of ${c.n} tables.</b> Still open: ${c.open.map(k => { const t = tableById(k), st = tr.tables[k].status; return `<span class="openchip st-${esc(OLD_STATUS[st] || st || "created")}">${esc(tlab(t))} · ${esc(statusShort[OLD_STATUS[st] || st] || "Not started")}</span>`; }).join(" ")}</p>`; })()}${combinedRunHTML(tr)}` : ""}
     <div id="perTable" ${whole ? "hidden" : ""}>
@@ -2025,7 +2025,7 @@ function renderTrain(el, t, tr) {
   if ($("fPh")) $("fPh").onchange = () => { const w = edit(tr.id); if ($("fPh").checked) w.placeholder = true; else delete w.placeholder; const l = $("fPhDescL"); if (l) l.hidden = !$("fPh").checked; renderTrainList(); };
   if ($("fPhDesc")) bindText("fPhDesc", (w, v) => { w.description = v; });
   bindText("fWith", (w, v) => { const l = v.split(/\s*[,;\/]\s*/).map(x => x.trim()).filter(Boolean); if (l.length) w.runsWith = l; else delete w.runsWith; });
-  el.querySelectorAll("[data-commuter]").forEach(s => s.onchange = () => { upd(w => { if (s.value) w.commuter = s.value === "y"; else delete w.commuter; }); });
+  el.querySelectorAll("[data-commuter]").forEach(s => s.onchange = () => { upd(w => { if (s.value) w.commuter = s.value === "r" ? "regional" : s.value === "y"; else delete w.commuter; }); });
   el.querySelectorAll("[data-tag]").forEach(cb => cb.onchange = () => { upd(w => { const t = new Set(w.tags || []); cb.checked ? t.add(cb.dataset.tag) : t.delete(cb.dataset.tag); if (t.size) w.tags = [...t]; else delete w.tags; }); renderTrainList(); });
   if ($("fConsist")) bindText("fConsist", (w, v) => w.consist = v);
   wireEquipment(tr.id);
@@ -2185,7 +2185,7 @@ function stopRow(s, i, eff, t, extra, secs) {
   const sk = secs && s.section ? secs.indexOf(s.section) : -1;
   return `<tr data-i="${i}" class="${s.origin ? "role-start" : s.terminus ? "role-end" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}">
     <td class="num">${i + 1}</td>
-    <td class="station-cell"><input class="st ${s.stationId ? "set" : ""}" data-k="station" value="${esc(s.stationId ? stLabel(s.stationId) : "")}" placeholder="Search stations" autocomplete="off" aria-label="Station ${i + 1}" title="${esc(s.stationId ? [stLabel(s.stationId) + " · " + s.stationId, servedText(st)].filter(Boolean).join("\n") : "")}"><span class="daytag" ${s.days ? "" : "hidden"} title="Days this stop is made">${esc(s.days || "")}</span></td>
+    <td class="station-cell"><input class="st ${s.stationId ? "set" : ""}" data-k="station" value="${esc(s.stationId ? stLabel(s.stationId) : "")}" placeholder="Search stations" autocomplete="off" aria-label="Station ${i + 1}" title="${esc(s.stationId ? [stLabel(s.stationId) + " · " + s.stationId, servedText(st)].filter(Boolean).join("\n") : "")}"><span class="daytag" ${s.days ? "" : "hidden"} title="Days this stop is made">${esc(s.days || "")}</span>${s.est ? `<span class="daytag" title="Estimated: the Guide doesn't print this time, so the table leaves it out. Changing the time takes this off.">estimated</span>` : ""}</td>
     ${two ? `<td class="tcol"><input class="time ${Core.isPM(arr) ? "pm" : ""}" data-k="arr" value="${esc(s.pass ? "—" : Core.fmt12(arr) + (markOn === "arr" && arr && mk ? " " + mk : ""))}" title="${esc(markOn === "arr" && mk ? (mean || "Mark " + mk) : "")}" autocomplete="off" aria-label="Arrives"></td>
     <td class="tcol"><input class="time ${Core.isPM(dep) ? "pm" : ""}" data-k="dep" value="${esc(s.pass ? "" : Core.fmt12(dep) + (markOn === "dep" && dep && mk ? " " + mk : ""))}" title="${esc(markOn === "dep" && mk ? (mean || "Mark " + mk) : "")}" autocomplete="off" aria-label="Departs"></td>` : `<td class="tcol one" colspan="2"><span class="onetime"><button type="button" class="ghost kindbtn" data-act="kind" title="${kind === "arr" ? "Arrives. Click to make it a Departs time" : "Departs. Click to make it an Arrives time"}">${kind === "arr" ? "Ar" : "Lv"}</button>${kind === "arr" ? `<input class="time ${Core.isPM(arr) ? "pm" : ""}" data-k="arr" value="${esc(s.pass ? "—" : Core.fmt12(arr) + (markOn === "arr" && arr && mk ? " " + mk : ""))}" title="${esc(markOn === "arr" && mk ? (mean || "Mark " + mk) : "")}" autocomplete="off" aria-label="Arrives"><input hidden tabindex="-1" aria-hidden="true" class="time ${Core.isPM(dep) ? "pm" : ""}" data-k="dep" value="${esc(s.pass ? "" : Core.fmt12(dep) + (markOn === "dep" && dep && mk ? " " + mk : ""))}" title="${esc(markOn === "dep" && mk ? (mean || "Mark " + mk) : "")}" autocomplete="off" aria-label="Departs">` : `<input hidden tabindex="-1" aria-hidden="true" class="time ${Core.isPM(arr) ? "pm" : ""}" data-k="arr" value="${esc(s.pass ? "—" : Core.fmt12(arr) + (markOn === "arr" && arr && mk ? " " + mk : ""))}" title="${esc(markOn === "arr" && mk ? (mean || "Mark " + mk) : "")}" autocomplete="off" aria-label="Arrives"><input class="time ${Core.isPM(dep) ? "pm" : ""}" data-k="dep" value="${esc(s.pass ? "" : Core.fmt12(dep) + (markOn === "dep" && dep && mk ? " " + mk : ""))}" title="${esc(markOn === "dep" && mk ? (mean || "Mark " + mk) : "")}" autocomplete="off" aria-label="Departs">`}<button type="button" class="ghost bothbtn" data-act="both" title="Add the other time too, for a stop that arrives and departs at different times">＋</button></span></td>`}
     <td class="tzcol"><select data-k="tz" class="${s.tz ? "" : "tz-auto"} ${!s.tz && !autoTz ? "need" : ""}" aria-label="Time zone"><option value="">${autoTz ? autoTz + " auto" : "?"}</option>${TZS.map(z => `<option ${z === s.tz ? "selected" : ""}>${z}</option>`).join("")}</select></td>
@@ -2224,6 +2224,7 @@ function commitTime(id, i, k, inp) {
   const markWasHere = (effNow.dep ? "dep" : "arr") === k;
   if (p.pass) { st.pass = true; st.via = p.via || ""; st.arr = st.dep = ""; st.single = false; st.mark = ""; applyMarkDays(st, curTable(), w); inp.value = Core.formatCell(st); return; }
   st.pass = false; st.via = ""; st.single = false;
+  delete st.est;   // a time typed over an estimate is the printed one
   if (p.empty) { st.arr = k === "arr" ? "" : effNow.arr; st.dep = k === "dep" ? "" : effNow.dep; if (markWasHere) st.mark = ""; }
   else if (!p.single) { st.arr = p.arr; st.dep = p.dep; }          // "1115/1135" typed in either box
   else { st.arr = k === "arr" ? p.dep : effNow.arr; st.dep = k === "dep" ? p.dep : effNow.dep; }
@@ -2784,7 +2785,7 @@ function renderGrid(el, t) {
   const rows = (t.rows || []).slice();
   for (const tr of allTrs) if (!rowsDeferred(tr)) for (const s of tStops(tr)) if (s.stationId && !rows.some(r => r.rid === s.rid)) rows.push({ rid: s.rid || "", stationId: s.stationId, orphan: true });
   const secCache = new Map(), secOf = tr => { if (!secCache.has(tr.id)) secCache.set(tr.id, sectionNames(tStops(tr)).sort()); return secCache.get(tr.id); };
-  const cellFor = (tr, r) => tStops(tr).find(s => s.rid && s.rid === r.rid) || (!r.rid ? tStops(tr).find(s => s.stationId === r.stationId) : null);
+  const cellFor = (tr, r) => tStops(tr).find(s => s.rid && s.rid === r.rid && !s.est) || (!r.rid ? tStops(tr).find(s => s.stationId === r.stationId) : null);
   // which train each cell of a column belongs to: the train with a stop there; an empty cell goes to the nearest stop's train between the same section lines (else the column's own train)
   const ownerMap = new Map();
   for (const host of trs) {
@@ -3005,7 +3006,7 @@ function renderGrid(el, t) {
       const st = i >= 0 ? list[i] : { ...newStop(), rid, stationId: sid, tableId: S.tableId, ...(cellSec ? { section: cellSec } : {}) };
       // a copied time not checked yet (unconf) is checked by Enter on it or by typing a different time (Dylan, Dec 20)
       if (st.unconf && (inp.dataset.confirm || inp.value !== inp.defaultValue)) { delete st.unconf; inp.classList.remove("unconf"); inp.removeAttribute("title"); const cb = $("btnConfAll"), left = g.querySelectorAll("input.cell.unconf").length; if (cb) { if (left) cb.textContent = `✓ Mark the ${left} copied time${left === 1 ? "" : "s"} checked`; else cb.remove(); } }
-      delete inp.dataset.confirm;
+      delete inp.dataset.confirm; delete st.est;
       Object.assign(st, p.pass ? { pass: true, via: p.via || "", arr: "", dep: "", single: false, mark: "" } : { pass: false, via: "", arr: p.arr, dep: p.dep, single: p.single, mark: p.mark });
       if (i < 0) insertByRow(w, list, st);   // a new stop goes in travel order; existing stops never move
       inp.value = Core.formatCell12(st); inp.classList.toggle("pm", !st.pass && Core.isPM(st.dep || st.arr));
@@ -6668,7 +6669,10 @@ function commuterRule(tr) {
   return city(run[0]) || city(run[run.length - 1]) || (mi / (run.length - 1) <= 10 && /^monday through friday|^daily except saturdays? and sundays?/i.test(tr.frequency || ""));
 }
 const commuterAuto = tr => { const ks = Object.keys(tr?.tables || {}).map(k => tableById(k)).filter(Boolean); return (ks.length > 0 && ks.every(t => t.commuterTrains)) || commuterRule(tr); };
-const isCommuter = tr => typeof tr?.commuter === "boolean" ? tr.commuter : commuterAuto(tr);
+// Regional (Dylan, Dec 28): the in-between trains, longer than a commuter run but not intercity (New York-Springfield, the Harlem line to
+// Chatham, Worcester-New London, Long Island's east end). Set by hand only: `commuter: "regional"`.
+const isRegional = tr => tr?.commuter === "regional";
+const isCommuter = tr => typeof tr?.commuter === "boolean" ? tr.commuter : !isRegional(tr) && commuterAuto(tr);
 // ---------- compare two guides ----------
 // what changed between two sources: trains that ended or started, changed trains (route, stops, days, times), the volume of
 // service by railroad, stations and stretches of line that lost or gained passenger trains, and what may simply not be entered yet
@@ -6838,7 +6842,7 @@ async function renderComparePage() {
 // Boards page is open. Through stations show one list; terminals (most trains start or end there) show Arrivals | Departures.
 // Station notes (a short history, a source link and a picture) are stored once per station in `stationinfo/<StationID>`.
 var sbVer = 0;
-let sbCache = null, sbBusy = null, sbSt = LS.get("sbStation", ""), sbDay = LS.get("sbDay", 0), sbMode = LS.get("sbMode", "auto"), sbComm = LS.get("sbComm", true), sbOpen = new Set(), sbInfo = null, sbEditing = false;
+let sbCache = null, sbBusy = null, sbSt = LS.get("sbStation", ""), sbDay = LS.get("sbDay", 0), sbMode = LS.get("sbMode", "auto"), sbComm = LS.get("sbComm", true), sbReg = LS.get("sbReg", true), sbOpen = new Set(), sbInfo = null, sbEditing = false;
 const SB_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const SB_HOURS = [6, 9, 12, 15, 18, 21];
 // the first full week (Monday to Sunday) of the guide's month
@@ -6887,7 +6891,7 @@ async function sbBuild() {
       st.sort((a, b) => +g(a.r, "stop_sequence") - +g(b.r, "stop_sequence"));
       const x = st[0].r, rec = st[0].tr, tabs = Object.keys(rec.tables || {}).filter(k => tables.has(k));
       const T = { id: tid, rec: rec.id, no: g(x, "train_no"), nm: g(x, "train_name"), rr: g(x, "rr"), color: g(x, "rr_color"), fq: g(x, "frequency") || "Daily", cars: g(x, "consist"), o: sbShort(g(x, "station")), e: sbShort(g(st[st.length - 1].r, "station")),
-        tabs: tabs.map(k => `${tables.get(k).rr} ${tno(tables.get(k))}`), comm: isCommuter(rec), mixed: /mixed/i.test(g(x, "tags")) };
+        tabs: tabs.map(k => `${tables.get(k).rr} ${tno(tables.get(k))}`), comm: isCommuter(rec), reg: isRegional(rec), mixed: /mixed/i.test(g(x, "tags")) };
       { const s0 = g(x, "station_id"), s1 = g(st[st.length - 1].r, "station_id"); T.thFrom = sbLinks(g(x, "continues_from")).find(l => l.sid === s0)?.t || ""; T.thTo = sbLinks(g(x, "continues_as")).find(l => l.sid === s1)?.t || ""; }
       const k = trains.push(T) - 1;
       st.forEach(({ r }, i) => {
@@ -6905,7 +6909,7 @@ async function sbBuild() {
         }
         boards.get(sid).push({ lk, t: k, a, d, ad: +g(r, "arrival_day") || 1, dd: +g(r, "departure_day") || 1, days: g(r, "stop_frequency"), fr: fr0, to: to0,
           vf: i > 1 ? via(st.slice(1, i), 0, st[0]) : [], vt: i < st.length - 2 ? via(st.slice(i + 1, -1), st.length - i - 3, st[st.length - 1]) : [],
-          mk: g(r, "mark"), tf: L("continues_from"), tt: L("continues_as"), cf: L("connects_from"), ct: L("connects_to"), est: g(r, "time_ignored") === "yes" });
+          mk: g(r, "mark"), tf: L("continues_from"), tt: L("continues_as"), cf: L("connects_from"), ct: L("connects_to"), est: g(r, "time_ignored") === "yes" || (rec.stops || []).some(q => q.est && q.stationId === sid) });
       });
     }
     // through cars: a train that starts where it takes over another's cars (D&H 10 at Rouses Point from NJR 10) shows the far end
@@ -6954,8 +6958,8 @@ async function renderBoardsPage() {
   const dateTxt = d => d ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "";
   // the weekday at this station for a run that left its first station some days before
   const runsHere = (e, tr, arrive) => { const off = (arrive ? e.ad : e.dd) - 1, base = off === 0 && e.days && e.days !== tr.fq ? e.days : tr.fq, wd = ((sbDay - off) % 7 + 7) % 7; return sbRuns(base, wd, dayDate ? new Date(dayDate.getTime() - off * 864e5) : null); };
-  const all = B.boards.get(sid) || [], anyComm = all.some(e => B.trains[e.t].comm);
-  const items = all.map(e => ({ e, tr: B.trains[e.t] })).filter(x => sbComm || !x.tr.comm).map(x => ({ ...x, arr: !!x.e.a && runsHere(x.e, x.tr, true), dep: !!x.e.d && runsHere(x.e, x.tr, false) })).filter(x => x.arr || x.dep);
+  const all = B.boards.get(sid) || [], anyComm = all.some(e => B.trains[e.t].comm), anyReg = all.some(e => B.trains[e.t].reg);
+  const items = all.map(e => ({ e, tr: B.trains[e.t] })).filter(x => (sbComm || !x.tr.comm) && (sbReg || !x.tr.reg)).map(x => ({ ...x, arr: !!x.e.a && runsHere(x.e, x.tr, true), dep: !!x.e.d && runsHere(x.e, x.tr, false) })).filter(x => x.arr || x.dep);
   const ends = items.filter(x => !x.e.fr || !x.e.to).length, split = sbMode === "split" || (sbMode === "auto" && items.length > 0 && ends / items.length >= 0.45);
   const arr = items.filter(x => x.arr), dep = items.filter(x => x.dep);
   const rrs = [...new Set(all.map(e => B.trains[e.t].rr))], col = rr => B.trains.find(t => t.rr === rr)?.color || S.rrByAbbrev?.get(rr)?.color || "#666";
@@ -6983,7 +6987,7 @@ async function renderBoardsPage() {
       const pl = kind === "a" ? place(e.fr || tr.o, e.vf, tr.nm, e.lk) : kind === "d" ? place(e.to || tr.e, e.vt, tr.nm, e.lk)
         : `<div class="sb-pl"><b>${esc(e.fr || "Starts here")} <span class="sb-arw">→</span> ${esc(e.to || "ends here")}</b>${tr.nm ? `<span class="sb-nm">${esc(tr.nm)}</span>` : ""}${(e.to ? e.vt : e.vf).length ? `<span class="sb-via">via ${esc((e.to ? e.vt : e.vf).join(", "))}</span>` : ""}${e.lk ? `<span class="sb-via">${esc(e.lk)}</span>` : ""}</div>`;
       const off = (kind === "d" || (kind === "o" && !x.arr) ? e.dd : e.ad) - 1;
-      const dn = [sbDayNote(tr.fq), tr.comm ? "commuter" : "", tr.mixed ? "mixed" : "", off ? (off === 1 ? "left the day before" : `left ${off} days before`) : ""].filter(Boolean).join(" · ");
+      const dn = [sbDayNote(tr.fq), tr.comm ? "commuter" : tr.reg ? "regional" : "", tr.mixed ? "mixed" : "", off ? (off === 1 ? "left the day before" : `left ${off} days before`) : ""].filter(Boolean).join(" · ");
       const rk = `${tr.id}|${kind}`;
       return `${hr}<div class="sb-row${sbOpen.has(rk) ? " open" : ""}" tabindex="0" data-rk="${esc(rk)}">${single ? cell(e.a || e.d, true) : kind === "o" ? cell(e.a, x.arr) + cell(e.d, x.dep) : kind === "a" ? cell(e.a, true) : cell(e.d, true)}<div class="sb-no"><span class="sb-tag" style="background:${esc(tr.color || col(tr.rr))}">${esc(tr.rr)}</span>${tr.no ? esc(tr.no) : `<span class="sb-mut">—</span>`}</div>${pl}<div class="sb-dy">${esc(dn)}</div>${det(e, tr)}</div>`;
     }).join("");
@@ -7009,6 +7013,7 @@ async function renderBoardsPage() {
     <div class="sb-ctl"><div class="sb-days" role="group" aria-label="Day of the week">${SB_DAYS.map((d, i) => `<button data-sbday="${i}" class="${i === sbDay ? "on" : ""}">${d.slice(0, 3)}${week ? `<small>${esc(dateTxt(week[i]))}</small>` : ""}</button>`).join("")}</div>
       <div class="sb-seg" role="group" aria-label="Board layout">${[["auto", "Auto"], ["split", "Arrivals | Departures"], ["one", "One list"]].map(([k, l]) => `<button data-sbmode="${k}" class="${k === sbMode ? "on" : ""}">${l}</button>`).join("")}</div>
       ${anyComm ? `<label class="row small" style="gap:6px"><input type="checkbox" id="sbComm" ${sbComm ? "checked" : ""}> Commuter trains</label>` : ""}
+      ${anyReg ? `<label class="row small" style="gap:6px"><input type="checkbox" id="sbReg" ${sbReg ? "checked" : ""}> Regional trains</label>` : ""}
       <div class="sb-jump" role="group" aria-label="Jump to a time">${SB_HOURS.map(h => `<button data-sbj="${h}">${h === 12 ? "Noon" : (h % 12) + (h < 12 ? " am" : " pm")}</button>`).join("")}</div>
       <button class="small-btn" id="sbRe" title="Work the boards out again from the trains as they are now">↻ Refresh</button></div>
     <div class="sb-boards${split ? " two" : ""}">${split ? board("Arrivals", arr, "a") + board("Departures", dep, "d") : board("Trains", items, "o")}</div>
@@ -7019,6 +7024,7 @@ async function renderBoardsPage() {
   $("sbQ").onchange = () => { const v = $("sbQ").value.replace(/\s*\([^)]*,\s*[A-Z]{2}\)$/, "").trim().toLowerCase(); const x = stations.find(q => q.n.toLowerCase() === v) || stations.find(q => q.n.toLowerCase().startsWith(v)) || stations.find(q => q.n.toLowerCase().includes(v)); if (x) pick(x.id); };
   el.querySelectorAll("[data-sbday]").forEach(b => b.onclick = () => { sbDay = +b.dataset.sbday; LS.set("sbDay", sbDay); renderBoardsPage(); });
   el.querySelectorAll("[data-sbmode]").forEach(b => b.onclick = () => { sbMode = b.dataset.sbmode; LS.set("sbMode", sbMode); renderBoardsPage(); });
+  if ($("sbReg")) $("sbReg").onchange = () => { sbReg = $("sbReg").checked; LS.set("sbReg", sbReg); renderBoardsPage(); };
   if ($("sbComm")) $("sbComm").onchange = () => { sbComm = $("sbComm").checked; LS.set("sbComm", sbComm); renderBoardsPage(); };
   $("sbRe").onclick = () => { sbVer++; sbInfo = null; renderBoardsPage(); };
   // one set of hour buttons moves every list on the page to that hour
@@ -7502,7 +7508,7 @@ function renderTableView(el, t) {
   const cols = tableColumns(t.id, allTrs), refCache = new Map();
   const rows = (t.rows || []).slice();
   for (const tr of allTrs) if (!rowsDeferred(tr)) for (const s of tStops(tr)) if (s.stationId && !rows.some(r => r.rid === s.rid)) rows.push({ rid: s.rid || "", stationId: s.stationId });
-  const cellFor = (tr, r) => tStops(tr).find(s => s.rid && s.rid === r.rid) || (!r.rid ? tStops(tr).find(s => s.stationId === r.stationId) : null);
+  const cellFor = (tr, r) => tStops(tr).find(s => s.rid && s.rid === r.rid && !s.est) || (!r.rid ? tStops(tr).find(s => s.stationId === r.stationId) : null);
   if (!allTrs.length) { el.innerHTML = stationsOnly(t) && rows.length ? `<div class="card"><p class="small muted" style="margin:0 0 6px">${esc(tServiceLabel(t)[0].toUpperCase() + tServiceLabel(t).slice(1))}: ${rows.filter(r => !r.divider).length} stations.</p><ol class="small" style="margin:0;padding-left:1.6em">${rows.map(r => r.divider ? `<li style="list-style:none;margin-left:-1.6em" class="muted">${esc(r.label || "—")}</li>` : `<li>${esc(stLabel(r.stationId))}</li>`).join("")}</ol></div>` : `<div class="empty">${stationsOnly(t) ? `This table is ${esc(tServiceLabel(t))}; no stations entered yet.` : "No trains on this table yet."}</div>`; return; }
   const used = new Set();
   const cell = (col, r) => {
