@@ -5455,10 +5455,17 @@ async function crossRowMap(srcT, tb0, trains, place) {
   const cache = new Map();
   return (o, s) => {
     if (!cache.has(o.id)) {
-      const ss = stopsOf(o).sort((a, b) => (sIdx.get(a.rid) ?? 0) - (sIdx.get(b.rid) ?? 0)), mm = new Map(), taken = new Set();
+      // the train's stops in travel order (as saved), not the other table's row order (that table may read up)
+      const ss = stopsOf(o), mm = new Map(), taken = new Set(), at = new Map();
       ss.forEach((x, k) => { const c = byS.get(x.stationId) || []; if (!c.length) return;
         const nb = [ss[k - 1]?.stationId, ss[k + 1]?.stationId].filter(Boolean), score = i => (taken.has(i) ? -10 : 0) + nb.filter(sid => near(i, sid)).length;
-        const best = c.reduce((a, i) => (score(i) > score(a) ? i : a), c[0]); taken.add(best); mm.set(x.rid, trows[best].rid); });
+        const best = c.reduce((a, i) => (score(i) > score(a) ? i : a), c[0]); taken.add(best); at.set(k, best); });
+      // a station on two rows (Pittsburgh's arrival and departure rows): the train reaches the row it meets first in its own
+      // direction first, so its arrival goes there (Dylan, Dec 27: a reading-up train had its departure before its arrival)
+      const ks = [...at.keys()], dir = ks.length > 1 ? Math.sign(at.get(ks[ks.length - 1]) - at.get(ks[0])) : 1;
+      for (let n = 0; n + 1 < ks.length; n++) { const k1 = ks[n], k2 = ks[n + 1];
+        if (ss[k1].stationId === ss[k2].stationId && at.get(k1) !== at.get(k2) && Math.sign(at.get(k2) - at.get(k1)) === -dir) { const t = at.get(k1); at.set(k1, at.get(k2)); at.set(k2, t); } }
+      for (const [k, i] of at) mm.set(ss[k].rid, trows[i].rid);
       cache.set(o.id, mm);
     }
     return cache.get(o.id).get(s.rid) || null;
