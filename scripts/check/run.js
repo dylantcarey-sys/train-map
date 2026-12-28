@@ -15,7 +15,7 @@ const desk = path.join(__dirname, "../../desk"), [, , seedF, guide, outF, ids = 
   await p.waitForFunction(n => window.__deskHook && __deskHook().S.trains.size >= n && __deskHook().S.stById.size > 100, want, { timeout: 60000 });
   const r = await p.evaluate(ids => {
     const H = __deskHook(), all = H.allTrainDocs(), byNo = new Map(all.filter(t => t.trainNo).map(t => [H.trRR(t) + "|" + t.trainNo, t])), pick = ids === "-" ? all : ids.split(",").map(H.trainDoc).filter(Boolean), o = {};
-    for (const t of pick) o[t.id] = { run: t.copyOf ? [] : H.trainRun(t).map(s => ({ stationId: s.stationId, arr: s.arr || "", dep: s.dep || "", from: s.from, since: s.since, until: s.until })), problems: H.masterProblems(t, byNo).filter(x => !x.known).map(x => ({ kind: x.kind, text: x.text })) };
+    for (const t of pick) o[t.id] = { commuter: H.isCommuter ? H.isCommuter(t) : undefined, run: t.copyOf ? [] : H.trainRun(t).map(s => ({ stationId: s.stationId, arr: s.arr || "", dep: s.dep || "", from: s.from, since: s.since, until: s.until })), problems: H.masterProblems(t, byNo).filter(x => !x.known).map(x => ({ kind: x.kind, text: x.text })) };
     return o;
   }, ids);
   for (const T of shots.split(",").filter(Boolean)) {
