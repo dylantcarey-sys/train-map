@@ -1723,7 +1723,8 @@ function oneRowPerStation(list) {
   for (const s of list) {
     const a = out[out.length - 1];
     const loop = a && a.dep && !a.arr && s.arr && !s.dep && s.arr !== a.dep;
-    if (!a || a.stationId !== s.stationId || (a.section || "") !== (s.section || "") || loop) { out.push({ ...s }); continue; }
+    const dated = a && ((a.since || "") !== (s.since || "") || (a.until || "") !== (s.until || ""));   // a stop of other dates keeps its own row (Dec 28)
+    if (!a || a.stationId !== s.stationId || (a.section || "") !== (s.section || "") || loop || dated) { out.push({ ...s }); continue; }
     a.arr = a.arr || s.arr; a.dep = s.dep || a.dep; a.days = a.days || s.days;
     a.mark = [...new Set([a.mark, s.mark].filter(Boolean))].join(" ");
     a.from = [...new Set([...(a.from || []), ...(s.from || [])])];
