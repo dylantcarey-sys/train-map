@@ -2432,7 +2432,7 @@ function renderTrain(el, t, tr) {
       <label class="f" style="grid-column: span 2" title="Trains with other numbers that run together with this one as one train (BN 9, 25 and 31 between Chicago and St. Paul). Each keeps its own column on the tables; on the map they're one train where their times match."><span>Runs combined with</span><input id="fWith" value="${esc((tr.runsWith || []).join(", "))}" placeholder="Other numbers, e.g. 25, 31" autocomplete="off"></label>
       ${namesFieldHTML(tr)}
       <div class="f" style="grid-column: span 2"><span>Type of service</span><div class="tagbox">${TRAIN_TAGS.map(([k, l, d]) => `<label class="row small" style="gap:6px" title="${esc(d)}"><input type="checkbox" data-tag="${k}" ${(tr.tags || []).includes(k) ? "checked" : ""}> ${esc(l)} <span class="muted">(passengers and freight)</span></label>`).join("")}
-        <label class="row small" style="gap:6px" title="Automatic: under 100 miles, stops 10 miles apart or less on average, no name, special cars or through cars, and either ends in a big city or runs Monday through Friday only; or every table it's on is marked Commuter trains. The station boards can hide commuter trains.">Commuter train <select data-commuter="${esc(tr.id)}">${[["", `Automatic (${commuterAuto(tr) ? "yes" : "no"})`], ["y", "Yes"], ["n", "No"]].map(([v, l]) => `<option value="${v}" ${v === (typeof tr.commuter === "boolean" ? (tr.commuter ? "y" : "n") : "") ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>
+        <label class="row small" style="gap:6px" title="Automatic: about 100 miles or less, no name, special cars or through cars, and either ends in a big city (expresses too) or is a Monday through Friday local; or every table it's on is marked Commuter trains. The station boards can hide commuter trains.">Commuter train <select data-commuter="${esc(tr.id)}">${[["", `Automatic (${commuterAuto(tr) ? "yes" : "no"})`], ["y", "Yes"], ["n", "No"]].map(([v, l]) => `<option value="${v}" ${v === (typeof tr.commuter === "boolean" ? (tr.commuter ? "y" : "n") : "") ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>
     </div>
     ${whole ? `<h3 class="runhead">Whole run <span class="small muted">combined from ${Object.keys(tr.tables || {}).filter(k => tableById(k)).length} table${Object.keys(tr.tables || {}).filter(k => tableById(k)).length === 1 ? "" : "s"}. To enter or fix stops, pick a table above (or click a table in <b>Printed on</b>).</span></h3>${(() => { const c = tblDoneCount(tr); if (tr.copyOf || c.n < 2 || !c.open.length) return ""; return `<p class="small openon"><b>Done on ${c.d} of ${c.n} tables.</b> Still open: ${c.open.map(k => { const t = tableById(k), st = tr.tables[k].status; return `<span class="openchip st-${esc(OLD_STATUS[st] || st || "created")}">${esc(tlab(t))} · ${esc(statusShort[OLD_STATUS[st] || st] || "Not started")}</span>`; }).join(" ")}</p>`; })()}${combinedRunHTML(tr)}` : ""}
     <div id="perTable" ${whole ? "hidden" : ""}>
@@ -7143,9 +7143,10 @@ function splitPairDialog(id) {
   document.querySelectorAll('input[name="dSplitMode"]').forEach(r => r.onchange = () => { const sct = r.value === "section" && r.checked; if (!r.checked) return; $("dModePoint").hidden = sct; $("dModeSection").hidden = !sct; });
 }
 // ---------- commuter trains (Dylan, Dec 28) ----------
-// The rule, after the ICC's February 1971 test (338 ICC 318): the whole run is under 100 miles, its stops average 10 miles apart
-// or less, it has no name, no parlor, sleeping or dining cars and no through cars, and it either starts or ends in a big city or
-// runs Monday through Friday only. A train whose tables are all marked Commuter trains is commuter whatever the rule says, and a
+// The rule, after the ICC's 1971 rulings (338 ICC 318, 621, 690): the whole run is about 100 miles or less (105, so the 600-series
+// Philadelphia-Harrisburg trains count), it has no name, no parlor, sleeping or dining cars and no through cars, and it either
+// starts or ends in a big city (expresses and skip-stop trains too, like the Clockers) or runs Monday through Friday only with
+// stops 10 miles apart or less on average. A train whose tables are all marked Commuter trains is commuter whatever the rule says, and a
 // train's own setting (`commuter` true/false) beats both. Two- and three-stop trains (connecting legs) are left out of the rule.
 const COMM_CITIES = new Set(["Boston MA", "New York NY", "Brooklyn NY", "Hoboken NJ", "Jersey City NJ", "Newark NJ", "Philadelphia PA", "Pittsburgh PA", "Baltimore MD", "Washington DC", "Buffalo NY", "Cleveland OH", "Detroit MI", "Cincinnati OH", "Chicago IL", "St. Louis MO", "Milwaukee WI", "San Francisco CA", "Oakland CA", "Los Angeles CA", "Montreal QC", "Toronto ON"]);
 const COMM_CARS = /sleep|parlor|din(er|ing)|lounge|buffet|grill|caf|club|observation|dome|snack|slumber|food|beverage|tavern|turbo|bar\b/i;
@@ -7157,9 +7158,9 @@ function commuterRule(tr) {
   const run = trainRun(tr).map(s => S.stById.get(s.stationId)).filter((s, i, a) => s && s !== a[i - 1]);
   if (run.length < 4 || run.some(s => s.lon == null)) return false;
   const mi = run.slice(1).reduce((a, s, i) => a + kmBetween(run[i], s), 0) / 1.609;
-  if (mi * 1.05 >= 100 || mi / (run.length - 1) > 10) return false;   // 1.05: the line's curves between stations
+  if (mi * 1.05 > 105) return false;   // 1.05: the line's curves between stations
   const city = s => COMM_CITIES.has(`${String(s.town || "").trim()} ${String(s.state || "").trim()}`);
-  return city(run[0]) || city(run[run.length - 1]) || /^monday through friday|^daily except saturdays? and sundays?/i.test(tr.frequency || "");
+  return city(run[0]) || city(run[run.length - 1]) || (mi / (run.length - 1) <= 10 && /^monday through friday|^daily except saturdays? and sundays?/i.test(tr.frequency || ""));
 }
 const commuterAuto = tr => { const ks = Object.keys(tr?.tables || {}).map(k => tableById(k)).filter(Boolean); return (ks.length > 0 && ks.every(t => t.commuterTrains)) || commuterRule(tr); };
 const isCommuter = tr => typeof tr?.commuter === "boolean" ? tr.commuter : commuterAuto(tr);
