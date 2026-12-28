@@ -2790,7 +2790,7 @@ function renderGrid(el, t) {
         <td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>
         ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}"></td>`; }).join("")}
         <td></td></tr>`)).join("")}
-        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
+        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnBulkRows" style="margin-right:8px" title="Tick several station rows (or every station after one) and take them off this table, with the trains' times there">✕ Remove stations…</button>` : ""}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
       </tbody>
     </table></div>
     ${symbolBar()}
@@ -2821,6 +2821,7 @@ function renderGrid(el, t) {
   if ($("btnWalkFrom")) $("btnWalkFrom").onclick = () => { const t0 = tableById(S.tableId), r = S.railroads.find(x => x.abbrev === t0?.rr), d = carryData(carrySource()); if (!r) return;
     const from = walkHome(t0) || (d ? walkOptions(r, d)[0]?.t.id : ""); if (!from) { notice("No table to bring trains from."); return; }
     walkStep = { rid: r.id, tid: t0.id, from }; LS.set("walkRR", r.id); LS.set("rrView", "walk"); showPage("railroads"); };
+  if ($("btnBulkRows")) $("btnBulkRows").onclick = () => removeRowsDialog();
   if ($("btnRevRows")) $("btnRevRows").onclick = () => {
     const t0 = tableById(S.tableId), rs = t0.rows || [];
     let start = 0; rs.forEach((r, i) => { if (r.divider && r.panel) start = i + 1; });
@@ -3072,6 +3073,50 @@ function renderGrid(el, t) {
       renderEntry(); renderTrainList();
     });
   });
+}
+
+// several station rows off a table at once (Dylan, Dec 27: "delete all of the stations after Pittsburgh"), with every train's stops there
+function removeRowsDialog() {
+  const t = curTable(); if (!t) return;
+  const rows = t.rows || [], T = t.id, onT = allTrainDocs().filter(x => x.tables?.[T]);
+  const cnt = new Map(); for (const x of onT) for (const st of x.stops || []) if (st.tableId === T && (st.arr || st.dep || st.pass || st.mark)) cnt.set(st.rid, (cnt.get(st.rid) || 0) + 1);
+  const nm = r => S.stById.get(r.stationId)?.name || r.stationId || "?";
+  const stRows = rows.map((r, i) => ({ r, i })).filter(x => !x.r.divider);
+  dialog(`<h2>Remove stations from ${esc(tlab(t))}</h2>
+    <p class="small muted">Tick the station rows to take off this table. The trains' times at those rows go with them (on this table only; other tables keep theirs). Shift-click ticks a run of rows.</p>
+    <div class="row small" style="gap:6px;flex-wrap:wrap;margin:0 0 6px">Tick every station <select id="rbWhich" style="width:auto"><option value="after">after</option><option value="before">before</option></select>
+      <select id="rbAt" style="width:auto">${stRows.map(x => `<option value="${x.i}">${esc(nm(x.r))}${x.r.miles ? " · " + esc(x.r.miles) : ""}</option>`).join("")}</select>
+      <button type="button" class="small-btn" id="rbTick">Tick them</button><button type="button" class="small-btn" id="rbNone">Untick all</button></div>
+    <div id="rbList" style="max-height:52vh;overflow:auto;border:1px solid var(--rule);border-radius:4px;padding:4px 6px">${rows.map((r, i) => r.divider
+      ? `<div class="small muted" style="border-top:1px solid var(--rule);margin:3px 0;padding-top:2px">${r.panel ? "New panel" + (r.label ? ": " : "") : "Section line"}${esc(r.label || "")}</div>`
+      : `<label class="row small" style="gap:6px"><input type="checkbox" data-rb="${i}"> <span class="grow">${esc(nm(r))}</span><span class="muted">${r.miles ? esc(r.miles) + " mi · " : ""}${cnt.get(r.rid) ? cnt.get(r.rid) + " time" + (cnt.get(r.rid) === 1 ? "" : "s") : "no times"}</span></label>`).join("")}</div>
+    <p class="small" id="rbSum" style="margin:6px 0 0"></p>`, "Remove ticked stations", async () => {
+    const pick = new Set([...document.querySelectorAll("[data-rb]:checked")].map(c => rows[+c.dataset.rb].rid));
+    if (!pick.size) return "Tick at least one station.";
+    mutateTable(tb => {
+      tb.rows = tb.rows.filter(x => !pick.has(x.rid));
+      // section lines left with no station after them (at the end, or two in a row) go too; a new-panel line keeps its place
+      const out = []; for (const x of tb.rows) { if (x.divider && out.length && out[out.length - 1].divider && !x.panel) continue; out.push(x); }
+      while (out.length && out[out.length - 1].divider) out.pop();
+      tb.rows = out;
+    });
+    for (const x of onT) {
+      const e = x.tables[T], hasStop = (x.stops || []).some(st => st.tableId === T && pick.has(st.rid));
+      const hasRef = (e.onlyRows || []).some(r => pick.has(r)) || Object.keys(e.cellMarks || {}).some(r => pick.has(r));
+      if (!hasStop && !hasRef) continue;
+      const w = edit(x.id); w.stops = (w.stops || []).filter(st => !(st.tableId === T && pick.has(st.rid)));
+      const we = w.tables[T]; if (we.onlyRows) we.onlyRows = we.onlyRows.filter(r => !pick.has(r));
+      if (we.cellMarks) { for (const k of Object.keys(we.cellMarks)) if (pick.has(k)) delete we.cellMarks[k]; }
+    }
+    renderEntry(); renderTrainList();
+  });
+  const sum = () => { const ck = [...document.querySelectorAll("[data-rb]:checked")]; const n = ck.reduce((a, c) => a + (cnt.get(rows[+c.dataset.rb].rid) || 0), 0); $("rbSum").textContent = ck.length ? `${ck.length} station${ck.length === 1 ? "" : "s"} ticked, with ${n} train time${n === 1 ? "" : "s"}.` : ""; };
+  let last = null;
+  $("rbList").addEventListener("click", e => { const c = e.target.closest("[data-rb]"); if (!c) return; const i = +c.dataset.rb;
+    if (e.shiftKey && last != null) { const [a, b] = [Math.min(last, i), Math.max(last, i)]; document.querySelectorAll("[data-rb]").forEach(x => { const k = +x.dataset.rb; if (k >= a && k <= b) x.checked = c.checked; }); }
+    last = i; sum(); });
+  $("rbTick").onclick = () => { const at = +$("rbAt").value, after = $("rbWhich").value === "after"; document.querySelectorAll("[data-rb]").forEach(x => { const k = +x.dataset.rb; if (after ? k > at : k < at) x.checked = true; }); sum(); };
+  $("rbNone").onclick = () => { document.querySelectorAll("[data-rb]").forEach(x => x.checked = false); sum(); };
 }
 
 // ---------- dialogs ----------
@@ -5023,6 +5068,13 @@ async function renderTableWalk(el, src, r) {
       <p class="small muted" style="margin:0 0 6px">Other railroads' trains printed on it (connections and through cars) are ticked and come in as placeholders with no number: the old number is kept as a hint until that railroad's table here shows which train it is. Untick “placeholder” to bring one in with its old number.</p>
       <div style="columns:2 22em;column-gap:24px">${stTrains.map(o => { const on = !!trainDoc(o.id)?.tables?.[stTbl.id], hereAlready = trainDoc(o.id) && !trainDoc(o.id)._deleted, other = (o.rr || stSrc.rr) !== stSrc.rr && !hereAlready && !on;
         return `<div class="row small" style="gap:6px;break-inside:avoid;margin:2px 0;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="checkbox" data-wkpick="${esc(o.id)}" ${on ? "checked disabled" : other ? "checked" : ""}> ${esc(walkTrLabel(o, stSrc))}</label>${on ? ` <span class="muted">(on it)</span>` : hereAlready ? ` <span class="muted">(already here: this table is added to it)</span>` : ""}${other ? ` <label class="row muted" style="gap:4px"><input type="checkbox" data-wkph="${esc(o.id)}" checked> placeholder</label>` : ""}</div>`; }).join("") || `<span class="muted small">That table had no trains.</span>`}</div>
+      ${(() => { const sr = (stSrc.rows || []).map((x, i) => ({ x, i })).filter(o => !o.x.divider), nm = x => S.stById.get(x.stationId)?.name || x.stationId || "?";
+        return sr.length ? `<details id="wkStBox" style="margin-top:10px"><summary class="small"><b>Stations</b> <span id="wkStSum" class="muted">times come in at all ${sr.length} of ${esc(tlab(stSrc))}'s stations</span> <span class="linkish">(choose…)</span></summary>
+        <div class="small" style="margin-top:6px"><div class="row" style="gap:6px;flex-wrap:wrap;margin:0 0 6px">Untick every station <select id="wkStWhich" style="width:auto"><option value="after">after</option><option value="before">before</option></select>
+          <select id="wkStAt" style="width:auto">${sr.map(o => `<option value="${o.i}">${esc(nm(o.x))}</option>`).join("")}</select><button type="button" class="small-btn" id="wkStCut">Untick them</button><button type="button" class="small-btn" id="wkStAll">Tick all</button></div>
+          <div style="columns:3 14em;column-gap:18px;max-height:40vh;overflow:auto;border:1px solid var(--rule);border-radius:4px;padding:4px 6px">${(stSrc.rows || []).map((x, i) => x.divider ? (x.label || x.panel ? `<div class="muted" style="break-inside:avoid;font-style:italic">${esc(x.panel ? "New panel" + (x.label ? ": " : "") : "")}${esc(x.label || "")}</div>` : "") : `<label class="row" style="gap:5px;break-inside:avoid"><input type="checkbox" data-wkst="${esc(x.rid)}" data-wki="${i}" checked> ${esc(nm(x))}</label>`).join("")}</div>
+          ${cross ? "" : `<label class="row" style="gap:6px;margin-top:6px"><input type="checkbox" id="wkStRows" checked> Also take the unticked stations' rows off ${esc(tlab(stTbl))} (rows no train here has a time at)</label>`}
+          <div class="muted" style="margin-top:4px">Times at unticked stations are left out (they stay on the ${esc(oShort)} table). Shift-click ticks or unticks a run.</div></div></details>` : ""; })()}
       <div class="row" style="gap:8px;margin-top:10px"><button class="primary" id="wkAddTr">Add the ticked trains and check their times →</button><button class="small-btn" id="wkSkip">No trains from it: open the grid</button></div>
     </div>` : `<div class="card">
       <h3 style="margin:0 0 4px">Step 1 of 3 · Next table</h3>
@@ -5097,16 +5149,37 @@ async function renderTableWalk(el, src, r) {
       const ids = new Set([...el.querySelectorAll("[data-wkpick]:checked:not(:disabled)")].map(c => c.dataset.wkpick));
       $("wkAddTr").disabled = true;
       const ph = new Set([...el.querySelectorAll("[data-wkph]:checked")].map(c => c.dataset.wkph).filter(x => ids.has(x)));
+      // stations chosen (Dylan, Dec 27): times only at the ticked stations of the other guide's table
+      const off = new Set([...el.querySelectorAll("[data-wkst]:not(:checked)")].map(c => c.dataset.wkst));
+      const picked = stTrains.filter(o => ids.has(o.id)).map(o => off.size ? { ...o, stops: (o.stops || []).filter(s => !(s.tableId === stSrc.id && off.has(s.rid))) } : o);
       let rowMap = null, dropped = 0;
       if (ids.size && cross) { const pl = el.querySelector("[name=wkPlace]:checked")?.value || "match"; LS.set("wkPlace", pl);
-        const f = await crossRowMap(stSrc, stTbl, stTrains.filter(o => ids.has(o.id)), pl); rowMap = (o, s) => { const n = f(o, s); if (!n) dropped++; return n; }; }
+        const f = await crossRowMap(stSrc, stTbl, picked, pl); rowMap = (o, s) => { if (off.has(s.rid)) return null; const n = f(o, s); if (!n) dropped++; return n; }; }
       else if (ids.size) { // the table it was started from: same row ids, except rows taken off here since (matched by station instead)
-        const have = new Set((tableById(stTbl.id)?.rows || []).map(x => x.rid)), f = await crossRowMap(stSrc, tableById(stTbl.id) || stTbl, stTrains.filter(o => ids.has(o.id)), "match");
-        rowMap = (o, s) => { const n = have.has(s.rid) ? s.rid : f(o, s); if (!n) dropped++; return n; }; }
+        const have = new Set((tableById(stTbl.id)?.rows || []).map(x => x.rid)), f = await crossRowMap(stSrc, tableById(stTbl.id) || stTbl, picked, "match");
+        rowMap = (o, s) => { if (off.has(s.rid)) return null; const n = have.has(s.rid) ? s.rid : f(o, s); if (!n) dropped++; return n; }; }
       if (ids.size) await carryTrainsInto(other, stSrc, stTbl.id, ids, { mode: "start", asRR: stSrc.rr !== r.abbrev ? r.abbrev : "", unconf: true, asPh: ph, rowMap });
+      if (off.size && !cross && $("wkStRows")?.checked) { // rows that came with the copy for stations left out, and no train here has a time at
+        const cur = tableById(stTbl.id), used = new Set(allTrainDocs().filter(x => x.tables?.[stTbl.id]).flatMap(x => (x.stops || []).filter(st => st.tableId === stTbl.id).map(st => st.rid)));
+        if (cur && cur.rows?.some(x => off.has(x.rid) && !used.has(x.rid))) {
+          remember(`${tablesPath()}/${cur.id}`, cur); const tb = structuredClone(cur);
+          const out = []; for (const x of tb.rows.filter(x => !(off.has(x.rid) && !used.has(x.rid)))) { if (x.divider && out.length && out[out.length - 1].divider && !x.panel) continue; out.push(x); }
+          while (out.length && out[out.length - 1].divider) out.pop();
+          tb.rows = out; const i = S.tables.findIndex(x => x.id === tb.id); if (i >= 0) S.tables[i] = tb; await saveTable(tb);
+        }
+      }
       if (dropped) notice(`${dropped} stop${dropped === 1 ? "" : "s"} at stations ${esc(tlab(stTbl))} doesn't list ${dropped === 1 ? "was" : "were"} left out. Add those station rows, then Add trains → “times at this table's stations only” brings them in.`);
       walkStep = null; LS.set("walkBack", r.id); grid(stTbl.id);
     };
+    if ($("wkStBox")) {
+      const sts = () => [...el.querySelectorAll("[data-wkst]")], upd = () => { const on = sts().filter(c => c.checked).length; $("wkStSum").textContent = on === sts().length ? `times come in at all ${on} of ${tlab(stSrc)}'s stations` : `times come in at ${on} of ${sts().length} stations`; };
+      let last = null;
+      el.querySelector("#wkStBox").addEventListener("click", e => { const c = e.target.closest("[data-wkst]"); if (!c) return; const i = +c.dataset.wki;
+        if (e.shiftKey && last != null) { const [a, b] = [Math.min(last, i), Math.max(last, i)]; sts().forEach(x => { const k = +x.dataset.wki; if (k >= a && k <= b) x.checked = c.checked; }); }
+        last = i; upd(); });
+      $("wkStCut").onclick = () => { const at = +$("wkStAt").value, after = $("wkStWhich").value === "after"; sts().forEach(x => { const k = +x.dataset.wki; if (after ? k > at : k < at) x.checked = false; }); upd(); };
+      $("wkStAll").onclick = () => { sts().forEach(x => x.checked = true); upd(); };
+    }
     if ($("wkSrcT")) $("wkSrcT").onchange = e => { walkStep = { ...walkStep, from: e.target.value }; renderTableWalk(el, src, r); };
     $("wkSkip").onclick = () => { walkStep = null; LS.set("walkBack", r.id); grid(stTbl.id); };
   }
