@@ -1183,7 +1183,46 @@ const Core = (() => {
     if (/weekdays?/.test(s)) return 5;
     const n = named(s); return n.length || 7;
   }
-  return { daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
+  // Lining up one table's station rows with another's (Dylan, Dec 28: PC Table 37, printed as two pages, the second with stations the first copy lacked).
+  // alignRows: both lists in the same direction, or the other one read bottom to top (whichever shares more stations in order, unless rev is given).
+  // Returns { rev, shared, items }: the other table's rows in this table's direction, each with the row here it matches (rid) or `elsewhere` (on this table, but out of that order).
+  function alignRows(rows, src, rev) {
+    const a = (rows || []).filter(r => !r.divider && r.stationId);
+    const run = back => {
+      const items = (back ? [...src].reverse() : [...src]).map(r => ({ r })), b = items.filter(x => !x.r.divider && x.r.stationId);
+      const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+      for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i].stationId === b[j].r.stationId ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+      for (let i = 0, j = 0; i < a.length && j < b.length;) { if (a[i].stationId === b[j].r.stationId) { b[j].rid = a[i].rid; i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++; }
+      const used = new Set(b.map(x => x.rid).filter(Boolean)), left = new Set(a.filter(r => !used.has(r.rid)).map(r => r.stationId));
+      for (const x of b) if (!x.rid && left.has(x.r.stationId)) x.elsewhere = true;
+      return { rev: back, shared: L[0][0], items };
+    };
+    if (rev != null) return run(!!rev);
+    const f = run(false), k = run(true); return k.shared > f.shared ? k : f;
+  }
+  // the rows with the picked ones (indexes into items) put in, each after the station before it; section lines beside an added station come along
+  function addAlignedRows(rows, al, pick, uid) {
+    const out = rows.slice(), items = al.items, at = new Map(), added = [];
+    items.forEach((x, k) => { if (x.rid) at.set(k, x.rid); });
+    const idx = rid => out.findIndex(r => r.rid === rid);
+    items.forEach((x, k) => {
+      if (x.r.divider || x.rid || !pick.has(k)) return;
+      let p = -1; for (let j = k - 1; j >= 0 && p < 0; j--) if (at.has(j)) p = idx(at.get(j)) + 1;
+      for (let j = k + 1; j < items.length && p < 0; j++) if (at.has(j)) p = idx(at.get(j));
+      const r = { rid: uid(), stationId: x.r.stationId, ...(x.r.tz ? { tz: x.r.tz } : {}) };
+      out.splice(p < 0 ? out.length : p, 0, r); at.set(k, r.rid); added.push(r.rid);
+    });
+    const isNew = new Set(added);
+    items.forEach((x, k) => {
+      if (!x.r.divider || x.r.panel) return;
+      let a = k - 1, b = k + 1; while (a >= 0 && items[a].r.divider) a--; while (b < items.length && items[b].r.divider) b++;
+      if (!at.has(a) || !at.has(b) || !(isNew.has(at.get(a)) || isNew.has(at.get(b)))) return;
+      const i = idx(at.get(a)), j = idx(at.get(b)); if (i < 0 || j <= i || out.slice(i, j).some(r => r.divider)) return;
+      out.splice(j, 0, { rid: uid(), divider: true, ...(x.r.label && !al.rev ? { label: x.r.label } : {}) });
+    });
+    return { rows: out, added };
+  }
+  return { alignRows, addAlignedRows, daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
 })();
 if (typeof module !== "undefined") module.exports = Core;
 
@@ -3327,7 +3366,7 @@ function renderGrid(el, t) {
         <td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>
         ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}"></td>`; }).join("")}
         <td></td></tr>`)).join("")}
-        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnBulkRows" style="margin-right:8px" title="Tick several station rows (or every station after one) and take them off this table, with the trains' times there">✕ Remove stations…</button>` : ""}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
+        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnBulkRows" style="margin-right:8px" title="Tick several station rows (or every station after one) and take them off this table, with the trains' times there">✕ Remove stations…</button>` : ""}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnLikeRows" style="margin-right:8px" title="Compare this table's stations with another table's (the other direction, or the same line) and add the ones missing here, in their right places">＋ Missing stations from another table…</button>` : ""}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
       </tbody>
     </table></div>
     ${symbolBar()}
@@ -3359,6 +3398,7 @@ function renderGrid(el, t) {
     const from = walkHome(t0) || (d ? walkOptions(r, d)[0]?.t.id : ""); if (!from) { notice("No table to bring trains from."); return; }
     walkStep = { rid: r.id, tid: t0.id, from }; LS.set("walkRR", r.id); LS.set("rrView", "walk"); showPage("railroads"); };
   if ($("btnBulkRows")) $("btnBulkRows").onclick = () => removeRowsDialog();
+  if ($("btnLikeRows")) $("btnLikeRows").onclick = () => likeRowsDialog();
   if ($("btnRevRows")) $("btnRevRows").onclick = () => {
     const t0 = tableById(S.tableId), rs = t0.rows || [];
     let start = 0; rs.forEach((r, i) => { if (r.divider && r.panel) start = i + 1; });
@@ -3610,6 +3650,67 @@ function renderGrid(el, t) {
       renderEntry(); renderTrainList();
     });
   });
+}
+
+// stations another table has and this one lacks, put in where they belong (Dylan, Dec 28: PC Table 37 Harrisburg to Philadelphia from the Philadelphia to Harrisburg page).
+// A table in halves offers each half; the direction is worked out from the stations both have.
+function likeRowsDialog() {
+  const t = curTable(); if (!t) return;
+  const halves = tb => { const p = [[]]; (tb.rows || []).forEach(r => { if (r.divider && r.panel && p[p.length - 1].some(x => !x.divider)) p.push([]); p[p.length - 1].push(r); }); return p; };
+  const nm = r => S.stById.get(r.stationId)?.name || r.stationId || "?";
+  const endsOf = rs => { const x = rs.filter(r => !r.divider); return x.length ? `${nm(x[0])} to ${nm(x[x.length - 1])}` : ""; };
+  const mine = halves(t);
+  let into = 0, srcs = [], al = null;
+  const findSrcs = () => {
+    srcs = [];
+    for (const tb of S.tables) { const hs = halves(tb); hs.forEach((h, k) => { if (tb.id === t.id && k === into) return; const a = Core.alignRows(mine[into], h); if (a.shared < 2) return;
+      const miss = a.items.filter(x => !x.r.divider && !x.rid && !x.elsewhere).length, same = tb.rr === t.rr;
+      srcs.push({ tb, h, miss, same, twin: same && String(tb.tableNo || "") === String(t.tableNo || "") && !!String(t.tableNo || "").trim(), shared: a.shared, label: `${tb.rr} ${tlab(tb)}${hs.length > 1 || !tTitle(tb) ? `: ${endsOf(h)}` : ""}` }); }); }
+    srcs.sort((a, b) => b.twin - a.twin || !!b.miss - !!a.miss || b.same - a.same || b.shared - a.shared || a.label.localeCompare(b.label, undefined, { numeric: true }));
+  };
+  findSrcs();
+  if (!srcs.length && mine.length < 2) { dialog(`<h2>Missing stations from another table</h2><p>No other table in this guide shares two or more stations with this one.</p>`, "OK", () => {}); return; }
+  const picked = () => new Set([...document.querySelectorAll("[data-lk]:checked")].map(c => +c.dataset.lk));
+  dialog(`<h2>Missing stations for ${esc(tlab(t))}</h2>
+    <p class="small muted">Adds the stations another table has and this one doesn't, each in its place. Stations and times already here stay as they are.</p>
+    ${mine.length > 1 ? `<label class="f"><span>Add them to</span><select id="lkInto">${mine.map((h, k) => `<option value="${k}">${esc(endsOf(h) || "Half " + (k + 1))}</option>`).join("")}</select></label>` : ""}
+    <label class="f"><span>Take them from</span><select id="lkSrc"></select></label>
+    <label class="f"><span>Order</span><select id="lkRev"><option value="1">Reversed (that table is printed in the other direction)</option><option value="0">As on that table</option></select></label>
+    <div class="row small" style="gap:6px;margin:6px 0;align-items:center"><span class="grow" id="lkSum"></span><button type="button" class="small-btn" id="lkAll">Tick all</button><button type="button" class="small-btn" id="lkNone">Untick all</button></div>
+    <div id="lkList" style="max-height:44vh;overflow:auto;border:1px solid var(--rule);border-radius:4px;padding:4px 6px"></div>
+    <label class="row small" id="lkFillWrap" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><input type="checkbox" id="lkFill" checked> <span id="lkFillTxt"></span></label>`, "Add ticked stations", async () => {
+    const pick = picked(); if (!pick.size) return "Tick at least one station.";
+    const fill = $("lkFill").checked ? fillable(pick) : []; let added = [];
+    const start = mine.slice(0, into).reduce((n, h) => n + h.length, 0), len = mine[into].length;
+    mutateTable(tb => { const r = Core.addAlignedRows(tb.rows.slice(start, start + len), al, pick, uid); added = r.added; tb.rows = [...tb.rows.slice(0, start), ...r.rows, ...tb.rows.slice(start + len)]; });
+    const nw = new Set(added), sts = new Set((curTable().rows || []).filter(r => nw.has(r.rid)).map(r => r.stationId));
+    for (const id of fill) { fillFromRows(id, sts, mine.length > 1 ? into : null); const w = edit(id), l = tStops(w); l.forEach(s => { if (nw.has(s.rid)) s.unconf = true; }); setTableStops(w, l); }
+    notice(`Added ${added.length} station${added.length === 1 ? "" : "s"}.`); renderEntry(); renderTrainList();
+  });
+  // trains on this table whose own run (their other tables here) has times at the ticked stations
+  const fillable = pick => { const sts = new Set([...pick].map(k => al.items[k].r.stationId)), inHalf = new Set(mine[into].map(r => r.rid));
+    return trainsInTable().filter(x => !x.copyOf && (mine.length < 2 || tStops(x).some(s => inHalf.has(s.rid))) && !tStops(x).some(s => sts.has(s.stationId)) && (x.stops || []).some(s => s.tableId !== t.id && !s.disp && sts.has(s.stationId) && (s.arr || s.dep))).map(x => x.id); };
+  const sum = () => { const p = picked(), f = fillable(p), miss = al ? al.items.filter(x => !x.r.divider && !x.rid).length : 0;
+    $("lkSum").textContent = !al ? "" : !miss ? "This table already has all of its stations." : `${p.size} of ${miss} missing station${miss === 1 ? "" : "s"} ticked`;
+    $("lkFillWrap").hidden = !f.length; $("lkFillTxt").textContent = `Fill in the times ${f.length} train${f.length === 1 ? " already has" : "s already have"} at these stations on other tables (shown faint, to check)`; };
+  const list = () => {
+    const s = srcs[+$("lkSrc").value]; al = s ? Core.alignRows(mine[into], s.h, $("lkRev").value === "1") : null;
+    $("lkList").innerHTML = !al ? `<p class="small muted">No other table shares two or more stations with this half.</p>` : al.items.map((x, k) => x.r.divider ? `<div style="border-top:1px solid var(--rule);margin:3px 0"></div>`
+      : x.rid ? `<div class="small muted" style="padding-left:22px">${esc(nm(x.r))}</div>`
+      : `<label class="row small" style="gap:6px"><input type="checkbox" data-lk="${k}" ${x.elsewhere ? "" : "checked"}> <b class="grow">${esc(nm(x.r))}</b>${x.elsewhere ? `<span class="muted">on this table already, in another place</span>` : ""}</label>`).join("");
+    sum();
+  };
+  const pickSrc = () => { const s = srcs[+$("lkSrc").value]; if (s) $("lkRev").value = Core.alignRows(mine[into], s.h).rev ? "1" : "0"; list(); };
+  const fillSrc = () => { $("lkSrc").innerHTML = srcs.map((s, i) => `<option value="${i}">${esc(s.label)} · ${s.miss ? s.miss + " missing here" : "none missing"}</option>`).join(""); pickSrc(); };
+  if ($("lkInto")) $("lkInto").onchange = () => { into = +$("lkInto").value; findSrcs(); fillSrc(); };
+  $("lkSrc").onchange = pickSrc; $("lkRev").onchange = list;
+  $("lkAll").onclick = () => { document.querySelectorAll("[data-lk]").forEach(c => c.checked = true); sum(); };
+  $("lkNone").onclick = () => { document.querySelectorAll("[data-lk]").forEach(c => c.checked = false); sum(); };
+  let last = null;
+  $("lkList").addEventListener("click", e => { const c = e.target.closest("[data-lk]"); if (!c) return; const i = +c.dataset.lk;
+    if (e.shiftKey && last != null) document.querySelectorAll("[data-lk]").forEach(x => { const k = +x.dataset.lk; if (k >= Math.min(last, i) && k <= Math.max(last, i)) x.checked = c.checked; });
+    last = i; sum(); });
+  fillSrc();
 }
 
 // several station rows off a table at once (Dylan, Dec 27: "delete all of the stations after Pittsburgh"), with every train's stops there

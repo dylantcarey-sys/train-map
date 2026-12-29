@@ -490,6 +490,45 @@ const Core = (() => {
     if (/weekdays?/.test(s)) return 5;
     const n = named(s); return n.length || 7;
   }
-  return { daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
+  // Lining up one table's station rows with another's (Dylan, Dec 28: PC Table 37, printed as two pages, the second with stations the first copy lacked).
+  // alignRows: both lists in the same direction, or the other one read bottom to top (whichever shares more stations in order, unless rev is given).
+  // Returns { rev, shared, items }: the other table's rows in this table's direction, each with the row here it matches (rid) or `elsewhere` (on this table, but out of that order).
+  function alignRows(rows, src, rev) {
+    const a = (rows || []).filter(r => !r.divider && r.stationId);
+    const run = back => {
+      const items = (back ? [...src].reverse() : [...src]).map(r => ({ r })), b = items.filter(x => !x.r.divider && x.r.stationId);
+      const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+      for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i].stationId === b[j].r.stationId ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+      for (let i = 0, j = 0; i < a.length && j < b.length;) { if (a[i].stationId === b[j].r.stationId) { b[j].rid = a[i].rid; i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++; }
+      const used = new Set(b.map(x => x.rid).filter(Boolean)), left = new Set(a.filter(r => !used.has(r.rid)).map(r => r.stationId));
+      for (const x of b) if (!x.rid && left.has(x.r.stationId)) x.elsewhere = true;
+      return { rev: back, shared: L[0][0], items };
+    };
+    if (rev != null) return run(!!rev);
+    const f = run(false), k = run(true); return k.shared > f.shared ? k : f;
+  }
+  // the rows with the picked ones (indexes into items) put in, each after the station before it; section lines beside an added station come along
+  function addAlignedRows(rows, al, pick, uid) {
+    const out = rows.slice(), items = al.items, at = new Map(), added = [];
+    items.forEach((x, k) => { if (x.rid) at.set(k, x.rid); });
+    const idx = rid => out.findIndex(r => r.rid === rid);
+    items.forEach((x, k) => {
+      if (x.r.divider || x.rid || !pick.has(k)) return;
+      let p = -1; for (let j = k - 1; j >= 0 && p < 0; j--) if (at.has(j)) p = idx(at.get(j)) + 1;
+      for (let j = k + 1; j < items.length && p < 0; j++) if (at.has(j)) p = idx(at.get(j));
+      const r = { rid: uid(), stationId: x.r.stationId, ...(x.r.tz ? { tz: x.r.tz } : {}) };
+      out.splice(p < 0 ? out.length : p, 0, r); at.set(k, r.rid); added.push(r.rid);
+    });
+    const isNew = new Set(added);
+    items.forEach((x, k) => {
+      if (!x.r.divider || x.r.panel) return;
+      let a = k - 1, b = k + 1; while (a >= 0 && items[a].r.divider) a--; while (b < items.length && items[b].r.divider) b++;
+      if (!at.has(a) || !at.has(b) || !(isNew.has(at.get(a)) || isNew.has(at.get(b)))) return;
+      const i = idx(at.get(a)), j = idx(at.get(b)); if (i < 0 || j <= i || out.slice(i, j).some(r => r.divider)) return;
+      out.splice(j, 0, { rid: uid(), divider: true, ...(x.r.label && !al.rev ? { label: x.r.label } : {}) });
+    });
+    return { rows: out, added };
+  }
+  return { alignRows, addAlignedRows, daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
 })();
 if (typeof module !== "undefined") module.exports = Core;
