@@ -301,6 +301,8 @@ const Core = (() => {
       for (const s of g.stops.filter(s => s.stationId)) {
         const p = one[one.length - 1];
         if (p && p.stationId === s.stationId && p.arr && !p.dep && s.dep && !s.arr && !p.pass && !s.pass && (p.section || "") === (s.section || "")) {
+          // only one of the two rows Table only: the run's stop is the other row alone (PC 149 at 30th Street on Table 14; Dylan, Dec 29)
+          if (!!p.disp !== !!s.disp) { const [k, x] = p.disp ? [s, p] : [p, s]; one[one.length - 1] = { ...k, ...(k._k != null || x._k != null ? { _ks: [...(k._ks || []), ...(x._ks || []), ...(x._k != null ? [x._k] : [])] } : {}) }; continue; }
           one[one.length - 1] = { ...p, dep: s.dep, single: false, mark: [...new Set([p.mark, s.mark].filter(Boolean))].join(" "), _arrTz: p._arrTz || zone(p), _depTz: s._depTz || zone(s),
             ...(p._k != null || s._k != null ? { _ks: [...(p._ks || []), ...(s._k != null ? [s._k] : [])] } : {}) };
         } else one.push(s);
