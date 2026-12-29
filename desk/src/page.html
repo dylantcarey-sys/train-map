@@ -255,6 +255,12 @@ table.grid td.ord input.pending { color: var(--ink); font-weight: 700; border-co
 .warn-text { color: var(--warn); }
 #statusMsg.flash { font-weight: 600; }
 table.grid thead th.stth { z-index: 4; }
+table.grid.gmid td.st, table.grid.gmid th.stth { right: 0; }
+table.grid td.adc { padding: 0 1px; text-align: center; } table.grid th.adh { padding: 0 2px; text-align: center; font-weight: 400; color: var(--muted); }
+table.grid .adb { all: unset; cursor: pointer; font-size: 11px; line-height: 1.5; padding: 0 4px; border-radius: 3px; color: var(--muted); opacity: .55; }
+table.grid .adb.arr { opacity: 1; color: var(--accent); font-weight: 700; } table.grid .adb.set { opacity: 1; box-shadow: inset 0 -2px 0 currentColor; }
+table.grid .adb:hover, table.grid .adb:focus-visible { opacity: 1; background: var(--accent-soft); }
+.midadd { display: flex; gap: 4px; justify-content: space-between; margin-top: 6px; font-weight: 400; }
 .colmove { display: flex; justify-content: space-between; min-height: 18px; }
 .colmove button { padding: 0 6px; font-size: 14px; line-height: 1; }
 table.grid th.tr .colmove input.colord { width: 34px; padding: 0 2px; font-size: 11px; font-weight: 500; height: 18px; text-align: center; color: var(--muted); }
@@ -2319,12 +2325,51 @@ function renderRowTz(tr, st) {
 }
 // keep the table's station rows (used by the grid) in step with stops entered one train at a time
 // Does a train read down (1) or up (-1) this table's rows? Set with the arrow in the grid, otherwise worked out from its times.
+// How the Guide prints a table (Dylan, Dec 29; Edit table): layout "mid" has the stations in the middle, trains on the left reading down
+// and trains on the right reading up; "down" has them on one side with every train reading down; not set: worked out from the trains.
+const hasPanels = t => { let seen = false; for (const r of t?.rows || []) { if (r.divider && r.panel && seen) return true; if (!r.divider) seen = true; } return false; };
+const isMid = t => t?.layout === "mid" && !hasPanels(t);
+// Arriving and leaving rows (Dylan, Dec 29): a row's `ad` {down, up} ("arr" / "dep") says which side a plain time typed there goes on, for trains
+// reading down and trains reading up. Not set, it's worked out: a station on two rows is arriving on the one a train meets first and leaving on
+// the second (so arriving above leaving reading down, and the other way round reading up); the last row a train can reach is arriving; the rest leave.
+const adKey = dir => dir > 0 ? "down" : "up";
+function rowSideAuto(t, rid, dir) {
+  const part = []; let hit = false;   // the station rows of this row's half of the table
+  for (const r of t?.rows || []) { if (r.divider && r.panel) { if (hit) break; part.length = 0; } if (r.divider) continue; part.push(r); if (r.rid === rid) hit = true; }
+  const i = part.findIndex(r => r.rid === rid); if (i < 0) return "dep";
+  const st = part[i].stationId, next = part[i + dir], prev = part[i - dir];
+  if (next?.stationId === st) return "arr"; if (prev?.stationId === st) return "dep";
+  return next || part.length < 2 ? "dep" : "arr";
+}
+const rowSideSet = (t, rid, dir) => (t?.rows || []).find(r => r.rid === rid)?.ad?.[adKey(dir)] || "";
+const rowSide = (t, rid, dir) => rowSideSet(t, rid, dir) || rowSideAuto(t, rid, dir);
+// put a stop's one time on the arriving or the leaving side
+function setSide(st, side) { const v = st.dep || st.arr; if (side === "arr") { st.arr = v; st.dep = ""; st.single = false; } else { st.dep = v; st.arr = ""; st.single = true; } }
+// Once a train's column is typed: where its run ends is an arrival, and where it starts is a departure, whatever row that is. Only trains typed on
+// since the grid was opened, and what this changed is put back if more stops are typed after it. sideAuto: "train|row" -> "row" or "end".
+const sideAuto = new Map();
+function settleEnds(id) {
+  const w0 = trainDoc(id), t = curTable(); if (!w0 || !t || w0.copyOf) return;
+  const l0 = tStops(w0).filter(x => !x.pass && !x.est && (x.arr || x.dep)); if (l0.length < 2) return;
+  const first = l0[0], last = l0[l0.length - 1], run = trainRun(w0), want = new Map(), one = x => !!x.arr !== !!x.dep, k = x => id + "|" + x.rid;
+  for (const x of l0) if (x !== last && sideAuto.get(k(x)) === "end" && x.arr && !x.dep) want.set(x.rid, "dep");
+  const dir = trainDir(w0, tStops(w0), t.rows || []);
+  if (one(last) && last.dep && last.single && !rowSideSet(t, last.rid, dir) && run[run.length - 1]?.stationId === last.stationId) want.set(last.rid, "arr");
+  if (one(first) && first.arr && sideAuto.get(k(first)) === "row" && !rowSideSet(t, first.rid, dir) && run[0]?.stationId === first.stationId) want.set(first.rid, "dep");
+  if (!want.size) return;
+  const w = edit(id), list = tStops(w);
+  for (const st of list) { const side = want.get(st.rid); if (!side) continue; setSide(st, side); if (side === "arr") sideAuto.set(k(st), "end"); else sideAuto.delete(k(st));
+    const inp = $("grid")?.querySelector(`input.cell[data-train="${id}"][data-rid="${st.rid}"]`); if (inp && document.activeElement !== inp) { inp.value = Core.formatCell12(st); inp.defaultValue = inp.value; } }
+  setTableStops(w, list);
+}
 function trainDir(w, list, rows, extra) {
   const m = w.tables?.[S.tableId]; if (m?.dir === "up") return -1; if (m?.dir === "down") return 1;
   const idx = new Map(rows.map((r, k) => [r.rid, k]));
   const pts = [...list, ...(extra ? [extra] : [])].map(s => ({ k: idx.get(s.rid), t: Core.toMin(s.dep || s.arr) })).filter(x => x.k !== undefined && x.t != null).sort((a, b) => a.k - b.k);
   let sum = 0; for (let i = 1; i < pts.length; i++) { let d = pts[i].t - pts[i - 1].t; if (d > 720) d -= 1440; if (d < -720) d += 1440; sum += Math.sign(d); }
-  if (sum) return sum > 0 ? 1 : -1;
+  const lay = curTable()?.layout;   // the table's layout decides until the times clearly say otherwise
+  if (sum && (!lay || Math.abs(sum) > 1)) return sum > 0 ? 1 : -1;
+  if (lay) return 1;
   const ks = list.map(s => idx.get(s.rid)).filter(k => k !== undefined); let o = 0; for (let i = 1; i < ks.length; i++) o += Math.sign(ks[i] - ks[i - 1]);
   return o < 0 ? -1 : 1;
 }
@@ -2439,15 +2484,22 @@ function fillFromRows(id, only, half) {
   // a table printed in two halves (NH Table 7: New York–Boston, then Boston–New York; Dylan, Dec 21): fill the half the train runs through in its own order
   const rows = panelFor(t, src.map(s => s.stationId), here.map(s => s.rid), half);
   const nRows = new Map(); for (const r of rows) if (r.stationId) nRows.set(r.stationId, (nRows.get(r.stationId) || 0) + 1);
+  // reading up, the train meets the rows bottom to top (Dylan, Dec 29): its arrival goes on the lower of a station's two rows
+  const at = new Map(); rows.forEach((r, i) => { if (!r.divider && !at.has(r.stationId)) at.set(r.stationId, i); });
+  let way = 0; { const p = src.map(s => at.get(s.stationId)).filter(i => i !== undefined); for (let i = 1; i < p.length; i++) way += Math.sign(p[i] - p[i - 1]); }
+  const dir0 = mem(w)?.dir === "up" ? -1 : mem(w)?.dir === "down" ? 1 : way < 0 ? -1 : 1, inTravel = (dir0 < 0 ? rows.slice().reverse() : rows).filter(r => !r.divider);
   const split = new Map();   // a station printed on an arrival row and a departure row gets its arrival on the first and departure on the second
-  for (const r of rows) {
-    if (r.divider || haveRid.has(r.rid) || haveSt.has(r.stationId)) continue;
+  for (const [ri, r] of inTravel.entries()) {
+    if (haveRid.has(r.rid) || haveSt.has(r.stationId)) continue;
     if (only && !only.has(r.stationId)) continue;
     const stopOf = (s, x) => ({ ...newStop(), rid: r.rid, stationId: s.stationId, tz: s.tz || "", arr: "", dep: "", single: false, pass: !!s.pass, mark: s.mark || "", days: s.days || "", ...(s.daysAuto ? { daysAuto: s.daysAuto } : {}), notes: s.notes || "", ...x });
     if (split.has(r.stationId)) { const k = split.get(r.stationId); split.delete(r.stationId); added.push({ k, st: stopOf(src[k], { dep: src[k].dep, mark: "" }) }); continue; }
     const k = src.findIndex((s, i) => !usedSrc.has(i) && s.stationId === r.stationId); if (k < 0) continue;
-    usedSrc.add(k); const s = src[k];
+    const s = src[k];
+    if (s.dep && !s.arr && !s.pass && k < src.length - 1 && inTravel[ri + 1]?.stationId === r.stationId) continue;   // a leaving time goes on the second row
+    usedSrc.add(k); const set = s.pass ? "" : rowSideSet(t, r.rid, dir0);
     if (s.arr && s.dep && nRows.get(r.stationId) > 1) { split.set(r.stationId, k); added.push({ k, st: stopOf(s, { arr: s.arr }) }); continue; }
+    if (set) { const v = set === "arr" ? s.arr || s.dep : s.dep || s.arr; added.push({ k, st: stopOf(s, set === "arr" ? { arr: v } : { dep: v, single: true }) }); continue; }
     added.push({ k, st: stopOf(s, { arr: s.arr || "", dep: s.dep || "", single: !!s.single }) });
   }
   if (added.length) {
@@ -2784,6 +2836,13 @@ function renderGrid(el, t) {
   // the grid shows every train in its own column; trains linked into one column (31 / 31-77) are joined in the read-only table view
   const hostOf = tr => "";
   const trs = allTrs.filter(tr => !hostOf(tr));
+  // stations in the middle: the trains that read down on their left, the ones that read up on their right
+  const mid = isMid(t), gdir = new Map(trs.map(tr => [tr.id, trainDir(tr.copyOf ? { ...tr, tables: { [t.id]: { ...mem(tr), dir: mem(tr)?.dir || (d => d && mem(d)?.dir)(trainDoc(tr.copyOf)) } } } : tr, tStops(tr.copyOf ? trainDoc(tr.copyOf) || tr : tr), t.rows || [])]));
+  if (mid) { const up = trs.filter(tr => gdir.get(tr.id) < 0); const down = trs.filter(tr => gdir.get(tr.id) > 0); trs.splice(0, trs.length, ...down, ...up); }
+  const nL = mid ? trs.filter(tr => gdir.get(tr.id) > 0).length : 0;
+  const adDirs = [1, -1].filter(d => mid || (d > 0 ? !trs.length || trs.some(tr => gdir.get(tr.id) > 0) : trs.some(tr => gdir.get(tr.id) < 0))), nAd = adDirs.length;
+  const adCell = (r, d) => { if (r.orphan) return `<td class="adc"></td>`; const v = rowSide(t, r.rid, d), set = rowSideSet(t, r.rid, d), nm = S.stById.get(r.stationId)?.name || "";
+    return `<td class="adc ${d > 0 ? "add" : "adu"}"><button type="button" tabindex="-1" class="adb ${v} ${set ? "set" : ""}" data-ad="${d}" title="${esc(`${v === "arr" ? "Arriving" : "Leaving"} row${nAd > 1 ? (d > 0 ? " for trains reading down" : " for trains reading up") : ""}${set ? "" : " (worked out)"}: a time typed here is ${v === "arr" ? "an arrival" : "a departure"}. Click to switch; Shift+click also sets every row back to the last one you clicked.`)}" aria-label="${esc(`${nm}: ${v === "arr" ? "arriving" : "leaving"}. Switch`)}">${v === "arr" ? "arr." : "lve."}</button></td>`; };
   const partsOf = host => allTrs.filter(x => hostOf(x) === host.id);
   const rows = (t.rows || []).slice();
   for (const tr of allTrs) if (!rowsDeferred(tr)) for (const s of tStops(tr)) if (s.stationId && !rows.some(r => r.rid === s.rid)) rows.push({ rid: s.rid || "", stationId: s.stationId, orphan: true });
@@ -2811,8 +2870,8 @@ function renderGrid(el, t) {
   el.innerHTML = `
     <div id="matchBox">${allTrs.map(matchBanner).join("")}</div>
     <div class="scroll gridwrap"><table class="sheet grid ${LS.get("colCompact", false) ? "compact" : ""}" id="grid">
-      <thead><tr><th class="stth">${LS.get("colCompact", false) ? `<span style="white-space:nowrap">Station <button type="button" class="ghost" id="btnColCompact" style="padding:0 4px;font-weight:400" title="Show everything in the train headings again: column order, direction, main, days, status, mixed, remove, and the add-train buttons" aria-label="Show full train headings">▸</button></span>` : `Station<button type="button" class="ghost small-btn" id="btnColCompact" style="display:block;margin-top:6px;font-weight:400" title="Show only each train's number and name in the headings (shorter header). Add trains with ＋ Add trains in the train list.">▾ Number and name only</button>`}</th>${showOrd ? `<th title="Row order: type a number to move the row">Row</th>` : ""}<th>Mls</th>${trs.map((tr, ci) => `<th class="tr">
-        <div class="colmove">${ci > 0 ? `<button class="ghost" data-move="-1" data-train="${esc(tr.id)}" title="Move column left" aria-label="Move column left">‹</button>` : `<span></span>`}${showCol ? `<input data-k="colord" data-train="${esc(tr.id)}" class="colord ${S.colPending.has(tr.id) ? "pending" : ""}" value="${esc(S.colPending.get(tr.id) ?? ci + 1)}" inputmode="numeric" autocomplete="off" aria-label="Column number for train ${esc(tr.trainNo || "")}" title="Type the column number this train should be, then press Apply column numbers">` : ""}${ci < trs.length - 1 ? `<button class="ghost" data-move="1" data-train="${esc(tr.id)}" title="Move column right" aria-label="Move column right">›</button>` : `<span></span>`}</div>
+      <thead><tr><th class="stth">${LS.get("colCompact", false) ? `<span style="white-space:nowrap">Station <button type="button" class="ghost" id="btnColCompact" style="padding:0 4px;font-weight:400" title="Show everything in the train headings again: column order, direction, main, days, status, mixed, remove, and the add-train buttons" aria-label="Show full train headings">▸</button></span>` : `Station<button type="button" class="ghost small-btn" id="btnColCompact" style="display:block;margin-top:6px;font-weight:400" title="Show only each train's number and name in the headings (shorter header). Add trains with ＋ Add trains in the train list.">▾ Number and name only</button>`}${mid ? `<div class="midadd"><button type="button" class="small-btn" id="btnAddDown" title="Add a train on the left, reading down">← ＋ Train ↓</button><button type="button" class="small-btn" id="btnAddUp" title="Add a train on the right, reading up">＋ Train ↑ →</button></div>` : ""}</th>${showOrd ? `<th title="Row order: type a number to move the row">Row</th>` : ""}<th>Mls</th>${adDirs.map(d => `<th class="adh" title="${d > 0 ? "Trains reading down" : "Trains reading up"}: whether each row is arriving or leaving">${nAd > 1 ? (d > 0 ? "↓" : "↑") : ""}</th>`).join("")}${trs.map((tr, ci) => `<th class="tr">
+        <div class="colmove">${ci > 0 && !(mid && ci === nL) ? `<button class="ghost" data-move="-1" data-train="${esc(tr.id)}" title="Move column left" aria-label="Move column left">‹</button>` : `<span></span>`}${showCol ? `<input data-k="colord" data-train="${esc(tr.id)}" class="colord ${S.colPending.has(tr.id) ? "pending" : ""}" value="${esc(S.colPending.get(tr.id) ?? ci + 1)}" inputmode="numeric" autocomplete="off" aria-label="Column number for train ${esc(tr.trainNo || "")}" title="Type the column number this train should be, then press Apply column numbers">` : ""}${ci < trs.length - 1 && !(mid && ci === nL - 1) ? `<button class="ghost" data-move="1" data-train="${esc(tr.id)}" title="Move column right" aria-label="Move column right">›</button>` : `<span></span>`}</div>
         ${t.hosted ? `<select class="trr" data-train="${esc(tr.id)}" data-k="trr" aria-label="Railroad running train ${esc(tr.trainNo || "")}" title="Railroad that runs this train">${S.railroads.map(r => `<option value="${esc(r.abbrev)}" ${r.abbrev === trRR(tr) ? "selected" : ""}>${esc(r.abbrev)}</option>`).join("")}</select>` : trRR(tr) !== t.rr ? `<span class="tn">${esc(trRR(tr))}</span>` : ""}
         <div class="row" style="gap:2px;flex-wrap:nowrap;justify-content:center"><input data-train="${esc(tr.id)}" data-k="no" value="${esc(tr.trainNo || "")}" placeholder="No." aria-label="Train number"><button class="ghost dirbtn ${mem(tr)?.dir ? "set" : ""}" data-dir="${esc(tr.id)}" title="${trainDir(tr, tStops(tr), t.rows || []) > 0 ? "Reads down the table" : "Reads up the table"}${mem(tr)?.dir ? "" : " (worked out from its times)"}. Click to switch. This only decides where new stops go; it doesn't reorder anything.">${trainDir(tr, tStops(tr), t.rows || []) > 0 ? "↓" : "↑"}</button></div>
         ${partsOf(tr).length ? `<div class="parts">${partsOf(tr).map(x => `<span class="partno" title="${esc(`No. ${x.trainNo || "?"}${x.trainName ? " " + x.trainName : ""} — shown in this column. Click to open it.`)}"><button class="ghost" data-openpart="${esc(x.id)}">${esc((trRR(x) !== trRR(tr) ? trRR(x) + " " : "") + (x.trainNo || "?"))}</button><button class="ghost partx" data-detach="${esc(x.id)}" title="Give No. ${esc(x.trainNo || "")} its own column again" aria-label="Separate No. ${esc(x.trainNo || "")}">×</button></span>`).join("")}</div>` : mem(tr)?.printedAs ? `<span class="tn">${esc("printed " + mem(tr).printedAs)}</span>` : ""}
@@ -2826,16 +2885,16 @@ function renderGrid(el, t) {
         <button class="ghost danger delcol" data-delcol="${esc(tr.id)}" title="Remove this train from the table" aria-label="Remove column">✕</button>
         ${rowsDeferred(tr) ? `<span class="tn warn-text" title="Its stations were copied from another table. They join this grid when the train is marked Stations added.">stations pending</span>` : ""}
       </th>`).join("")}<th class="addth"><button id="btnAddCol" title="Add a train column">＋ Train</button><button id="btnAddCols" class="small-btn" style="display:block;margin:4px auto 0" title="Add several empty train columns at once">＋ Several…</button><button id="btnAddNums" class="small-btn" style="display:block;margin:4px auto 0" title="Type a list of train numbers (e.g. 1, 3, 5-3) and add them all as columns">＋ Numbers…</button></th></tr></thead>
-      <tbody>${rows.map((r, ri) => (S.insAt === r.rid ? `<tr class="insrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="insRow" placeholder="Add a station above ${esc(S.stById.get(r.stationId)?.name || "this row")}…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted">Pick stations one after another; each goes in above ${esc(S.stById.get(r.stationId)?.name || "this row")}, in the order you add them. <button type="button" class="small-btn" id="insDone">Done</button></td></tr>` : "") + (r.divider ? `<tr data-r="${ri}" class="divrow${r.label || r.panel ? " divlab" : ""}">
+      <tbody>${rows.map((r, ri) => (S.insAt === r.rid ? `<tr class="insrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="insRow" placeholder="Add a station above ${esc(S.stById.get(r.stationId)?.name || "this row")}…" autocomplete="off"></td><td colspan="${trs.length + 1 + nAd}" class="small muted">Pick stations one after another; each goes in above ${esc(S.stById.get(r.stationId)?.name || "this row")}, in the order you add them. <button type="button" class="small-btn" id="insDone">Done</button></td></tr>` : "") + (r.divider ? `<tr data-r="${ri}" class="divrow${r.label || r.panel ? " divlab" : ""}">
         <td class="st"><button class="divx" data-act="rdivedit" title="Heading for this section, or start a new side-by-side panel here" aria-label="Edit section line">✎</button><button class="divx" data-act="rdel" title="Remove this section line" aria-label="Remove section line">×</button></td>
         ${showOrd ? `<td class="ord"></td>` : ""}
-        <td colspan="${trs.length + 2}" class="divfill">${r.label || r.panel ? `<span class="divtxt">${r.panel ? "New panel" + (r.label ? ": " : "") : ""}${esc(r.label || "")}</span>` : ""}</td></tr>` : `<tr data-r="${ri}">
+        <td colspan="${trs.length + 2 + nAd}" class="divfill">${r.label || r.panel ? `<span class="divtxt">${r.panel ? "New panel" + (r.label ? ": " : "") : ""}${esc(r.label || "")}</span>` : ""}</td></tr>` : `<tr data-r="${ri}">
         <td class="st"><div class="stline"><button type="button" class="stname" data-act="rstation" title="${esc([stLabel(r.stationId) + " · " + r.stationId, servedText(S.stById.get(r.stationId)), r.orphan ? "" : r.stationId.startsWith("NEW-") ? "Click to fix its name, town or state, or swap in another station" : "Click to flag a fix for the ArcGIS layer, or swap in a different station on this row"].filter(Boolean).join("\n"))}">${esc(S.stById.get(r.stationId)?.name || r.stationId)}<span class="muted small"> ${esc(S.stById.get(r.stationId)?.state || "")}</span>${r.tz ? `<span class="muted small" title="Time zone on this row"> · ${esc(r.tz)}</span>` : ""}</button>${r.orphan ? "" : `<button class="ghost" data-act="rins" title="Add stations above this one" aria-label="Add stations above ${esc(S.stById.get(r.stationId)?.name || "")}">＋</button><button class="ghost" data-act="rdiv" title="Add a section line above this station" aria-label="Add section line above">⎺</button><button class="ghost" data-act="rup" title="Move row up" aria-label="Move row up">↑</button><button class="ghost danger" data-act="rdel" title="Remove row" aria-label="Remove row">✕</button>`}</div></td>
         ${showOrd ? `<td class="ord"><input data-k="ord" class="${S.ordPending.has(ordKey(r)) ? "pending" : ""}" value="${esc(S.ordPending.get(ordKey(r)) ?? stNo(ri))}" inputmode="numeric" autocomplete="off" aria-label="Row number for ${esc(S.stById.get(r.stationId)?.name || "")}" title="Type the row number this station should be, then press Apply row numbers"></td>` : ""}
-        <td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>
+        <td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>${adDirs.map(d => adCell(r, d)).join("")}
         ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}"></td>`; }).join("")}
         <td></td></tr>`)).join("")}
-        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnBulkRows" style="margin-right:8px" title="Tick several station rows (or every station after one) and take them off this table, with the trains' times there">✕ Remove stations…</button>` : ""}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnLikeRows" style="margin-right:8px" title="Compare this table's stations with another table's (the other direction, or the same line) and add the ones missing here, in their right places">＋ Missing stations from another table…</button>` : ""}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
+        <tr class="addrow"><td class="st" colspan="${showOrd ? 3 : 2}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + 1 + nAd}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnBulkRows" style="margin-right:8px" title="Tick several station rows (or every station after one) and take them off this table, with the trains' times there">✕ Remove stations…</button>` : ""}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnLikeRows" style="margin-right:8px" title="Compare this table's stations with another table's (the other direction, or the same line) and add the ones missing here, in their right places">＋ Missing stations from another table…</button>` : ""}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
       </tbody>
     </table></div>
     ${symbolBar()}
@@ -2855,6 +2914,19 @@ function renderGrid(el, t) {
     <div class="row" style="gap:8px;align-items:center">${trs.length > 1 ? `<button id="btnGridColumns" class="small-btn" title="Which trains share a column in the read-only table view, and the column headings">Columns in the table view…</button>` : ""}</div>
     <p class="small muted" style="margin:0">Moving rows only changes this grid; each train keeps its own stop order (see One train). The ↓/↑ beside a train number shows whether it reads down or up the table, which decides where a new time you type here goes in its stops. Columns stay in the order you add them; use ‹ › to rearrange. A train already entered on another table can be added with <b>Add existing train</b> on the left.</p>`;
   const g = $("grid");
+  // stations in the middle: move the station cells between the two groups of trains
+  if (mid) for (const tr of [...g.rows]) {
+    const lead = (showOrd ? 3 : 2), kids = [...tr.children];
+    if (tr.dataset.r === undefined && !tr.closest("thead") || tr.classList.contains("divrow")) {   // section lines and the rows that add stations
+      const wide = kids[kids.length - 1]; if (!nL) continue; wide.colSpan -= nL; const td = document.createElement("td"); td.colSpan = nL; if (tr.classList.contains("divrow")) td.className = "divfill"; tr.prepend(td); continue; }
+    const st = kids.slice(0, lead), ad = kids.slice(lead, lead + nAd), left = kids.slice(lead + nAd, lead + nAd + nL), right = kids.slice(lead + nAd + nL);
+    tr.replaceChildren(...left, ad[0], ...st, ad[1], ...right);
+    st.forEach(td => td.querySelectorAll("button, .ord input, input[data-k=ord]").forEach(b => { if (!tr.closest("thead")) b.tabIndex = -1; }));
+  }
+  if (mid) g.classList.add("gmid");
+  // a train's column is finished when the cursor goes to another train or leaves the grid
+  g.addEventListener("focusin", e => { const id = e.target.classList?.contains("cell") ? e.target.dataset.train : ""; if (S.gridTyped && id !== S.gridTyped) { const was = S.gridTyped; S.gridTyped = ""; settleEnds(was); } });
+  g.addEventListener("focusout", e => { if (S.gridTyped && !g.contains(e.relatedTarget)) { const was = S.gridTyped; setTimeout(() => { if (S.gridTyped === was && !$("grid")?.contains(document.activeElement)) { S.gridTyped = ""; settleEnds(was); } }, 0); } });
   wireMatch(el);
   $("chkOrd").onchange = e => { LS.set("gridOrderCol", e.target.checked); renderEntry(); };
   if ($("btnWalkBack")) $("btnWalkBack").onclick = () => { LS.set("walkRR", LS.get("walkBack", "")); LS.set("rrView", "walk"); walkStep = null; showPage("railroads"); };
@@ -2879,7 +2951,7 @@ function renderGrid(el, t) {
       mutateTable(tb => {
         tb.rows.push({ rid: uid(), divider: true, panel: true, ...(lab ? { label: lab } : {}) });
         const seg = rs.slice(start); while (seg.length && seg[seg.length - 1].divider) seg.pop();   // section lines inside the half come along, reversed too
-        for (const r of [...seg].reverse()) tb.rows.push(r.divider ? { rid: uid(), divider: true } : { rid: uid(), stationId: r.stationId, ...(r.tz ? { tz: r.tz } : {}) });
+        for (const r of [...seg].reverse()) tb.rows.push(r.divider ? { rid: uid(), divider: true } : { rid: uid(), stationId: r.stationId, ...(r.tz ? { tz: r.tz } : {}), ...(r.ad?.up ? { ad: { down: r.ad.up } } : {}) });
       });
       renderEntry();
     });
@@ -2937,16 +3009,18 @@ function renderGrid(el, t) {
   $("btnColCompact").onclick = () => { LS.set("colCompact", !LS.get("colCompact", false)); renderEntry(); };
   $("btnAddCols").onclick = () => dialog(`<h2>Add several trains</h2>
     <label class="f"><span>How many train columns?</span><input id="dNCols" type="number" min="1" max="60" value="5" inputmode="numeric" style="width:90px"></label>
-    <p class="small muted">Adds that many empty columns at the right, ready for their numbers. To type the numbers up front instead, use <b>Add several</b> in the Trains list.</p>`, "Add columns", () => {
+    ${mid ? `<label class="f"><span>Side</span><select id="dNSide"><option value="down">Left of the stations, reading down</option><option value="up">Right of the stations, reading up</option></select></label>` : ""}<p class="small muted">Adds that many empty columns${mid ? "" : " at the right"}, ready for their numbers. To type the numbers up front instead, use <b>Add several</b> in the Trains list.</p>`, "Add columns", () => {
     const n = parseInt($("dNCols").value, 10); if (!(n >= 1 && n <= 60)) return "Type a number from 1 to 60.";
-    const ids = makeTrains(Array(n).fill(""));
+    const side = $("dNSide")?.value, ids = makeTrains(Array(n).fill("")); if (side) ids.forEach(id => { edit(id).tables[S.tableId].dir = side; });
     renderEntry(); renderTrainList(); setTimeout(() => $("grid")?.querySelector(`th input[data-k="no"][data-train="${ids[0]}"]`)?.focus(), 0);
   });
-  $("btnAddCol").onclick = () => {
+  const addCol = dir => {
     const id = uid(); const last = trs[trs.length - 1];
-    remember(`${trainsPath()}/${id}`, null); S.work.set(id, { id, rr: t.hosted && last ? trRR(last) : t.rr, trainNo: "", trainName: "", frequency: "Daily", createdAt: new Date().toISOString(), tables: { [t.id]: { order: Math.max(Date.now(), last ? ordT(last) + 1 : 0), status: "created" } }, stops: [] });
+    remember(`${trainsPath()}/${id}`, null); S.work.set(id, { id, rr: t.hosted && last ? trRR(last) : t.rr, trainNo: "", trainName: "", frequency: "Daily", createdAt: new Date().toISOString(), tables: { [t.id]: { order: Math.max(Date.now(), last ? Math.max(...trs.map(ordT).filter(x => x < 9e14)) + 1 : 0), status: "created", ...(dir ? { dir } : {}) } }, stops: [] });
     edit(id); renderEntry(); renderTrainList(); setTimeout(() => $("grid")?.querySelector(`th input[data-k="no"][data-train="${id}"]`)?.focus(), 0);
   };
+  $("btnAddCol").onclick = () => addCol(mid ? "up" : "");
+  if ($("btnAddDown")) { $("btnAddDown").onclick = () => addCol("down"); $("btnAddUp").onclick = () => addCol("up"); }
   const insRow = $("insRow");
   if (insRow) {
     if (!(curTable()?.rows || []).some(x => x.rid === S.insAt)) S.insAt = null;
@@ -2999,12 +3073,23 @@ function renderGrid(el, t) {
     })();
     const prevGridTime = () => {
       const d = trainDir(w0, ts0, curTable()?.rows || []) > 0 ? -1 : 1;
-      for (let j = ri0 + d; j >= 0 && j < rows.length; j += d) { const r = rows[j]; if (r.divider) continue; const x = at0(r); if (x && cellSec && x.section && x.section !== cellSec) continue; if (x && !x.pass && (x.dep || x.arr)) return x.dep || x.arr; }
-      return "";
+      // in this row's time zone, so 12:30 Central after 1:20 Eastern still reads as the same afternoon
+      const zoneOf = r => { const x = at0(r); return (x && stopTz(x)) || r.tz || S.stById.get(r.stationId)?.tz || t.tz || "ET"; }, off = z => Core.TZ_OFF[z] ?? 0;
+      const here = (v, r, less = 0) => { const m = ((Core.toMin(v) + off(zoneOf(r)) - off(zoneOf(rows[ri0])) - less) % 1440 + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+      const find = dd => { for (let j = ri0 + dd; j >= 0 && j < rows.length; j += dd) { const r = rows[j]; if (r.divider) continue; const x = at0(r); if (x && cellSec && x.section && x.section !== cellSec) continue; if (x && !x.pass && (x.dep || x.arr)) return { x, r }; } return null; };
+      const before = find(d); if (before) return here(before.x.dep || before.x.arr, before.r);
+      // a train reading up is often typed from the top, last stop first: then the time is the one just before the next stop's
+      const after = find(-d); return after ? here(after.x.arr || after.x.dep, after.r, 719) : "";
     };
-    const p = Core.parseCell(inp.value, prevGridTime()); if (p.error) return;
+    const cur0 = at0(rows[ri0]), same = !!cur0 && inp.value.trim() === Core.formatCell12(cur0).trim();
+    if (same && !(cur0.unconf && inp.dataset.confirm)) { delete inp.dataset.confirm; return; }   // moved through without a change
+    let p = Core.parseCell(inp.value, prevGridTime()); if (p.error) return;
     const w = edit(inp.dataset.train); const list = tStops(w);
     let i = list.findIndex(s => (rid && s.rid === rid) || (!rid && s.stationId === sid));
+    // a plain time takes the row's side: arriving or leaving, the way this train reads. 735/ and /735 still say it for one time
+    const sk = inp.dataset.train + "|" + rid; S.gridTyped = inp.dataset.train;
+    if (same) p = { ...p, arr: cur0.arr || "", dep: cur0.dep || "", single: !!cur0.single, mark: cur0.mark || "" };
+    else { sideAuto.delete(sk); if (p.single && p.dep && rowSide(curTable(), rid, trainDir(w0, ts0, curTable()?.rows || [])) === "arr") { p = { ...p, arr: p.dep, dep: "", single: false }; sideAuto.set(sk, "row"); } }
     if (p.empty) { if (i >= 0) list.splice(i, 1); }
     else {
       const st = i >= 0 ? list[i] : { ...newStop(), rid, stationId: sid, tableId: S.tableId, ...(cellSec ? { section: cellSec } : {}) };
@@ -3090,6 +3175,20 @@ function renderGrid(el, t) {
       const i = trs.findIndex(x => x.id === mv.dataset.train), j = i + +mv.dataset.move; if (j < 0 || j >= trs.length) return;
       const a = edit(trs[i].id), b = edit(trs[j].id); let oa = ordT(a), ob = ordT(b); if (oa === ob) ob += +mv.dataset.move;
       a.tables[S.tableId].order = ob; b.tables[S.tableId].order = oa; renderEntry(); renderTrainList(); return;
+    }
+    const adb = e.target.closest("button[data-ad]");
+    if (adb) {
+      const d = +adb.dataset.ad, r = rows[+adb.closest("tr").dataset.r], key = adKey(d), last = S.adLast; if (!r) return;
+      const st = rows.filter(x => !x.divider && !x.orphan), i1 = st.findIndex(x => x.rid === r.rid), i0 = e.shiftKey && last?.t === t.id && last.d === d ? st.findIndex(x => x.rid === last.rid) : -1;
+      const side = i0 >= 0 ? rowSide(t, last.rid, d) : rowSide(t, r.rid, d) === "arr" ? "dep" : "arr";
+      const rids = new Set((i0 >= 0 ? st.slice(Math.min(i0, i1), Math.max(i0, i1) + 1) : [r]).map(x => x.rid));
+      mutateTable(tb => { for (const x of tb.rows) if (rids.has(x.rid)) { const ad = { ...(x.ad || {}) }; if (rowSideAuto(tb, x.rid, d) === side) delete ad[key]; else ad[key] = side; if (Object.keys(ad).length) x.ad = ad; else delete x.ad; } });
+      S.adLast = { t: t.id, d, rid: r.rid }; renderEntry();
+      // times already typed there stay as they are unless he says so; where a run starts or ends is left alone
+      const hits = []; for (const tr of trs) { if (tr.copyOf || gdir.get(tr.id) !== d) continue; const l = tStops(tr).filter(x => !x.pass && (x.arr || x.dep)); l.forEach((x, k) => { if (rids.has(x.rid) && !!x.arr !== !!x.dep && (side === "arr" ? x.dep && k > 0 : x.arr && k < l.length - 1)) hits.push([tr.id, x.rid]); }); }
+      if (hits.length) dialog(`<h2>Change the times already here?</h2><p>${rids.size > 1 ? "These rows are" : `${esc(S.stById.get(r.stationId)?.name || "This row")} is`} now ${side === "arr" ? "arriving" : "leaving"} for new times. ${hits.length} time${hits.length === 1 ? "" : "s"} already entered ${hits.length === 1 ? "is" : "are"} saved as ${side === "arr" ? "leaving" : "arriving"}.</p><p class="small muted">Cancel leaves ${hits.length === 1 ? "it" : "them"} alone.</p>`, `Change ${hits.length === 1 ? "it" : `all ${hits.length}`} to ${side === "arr" ? "arriving" : "leaving"}`, () => {
+        for (const [id, rid] of hits) { const w = edit(id), list = tStops(w), x = list.find(y => y.rid === rid); if (x) { setSide(x, side); setTableStops(w, list); } } renderEntry(); });
+      return;
     }
     const b = e.target.closest("button[data-act]"); if (!b) return; const ri = +b.closest("tr").dataset.r; const r = rows[ri]; if (!r) return;
     if (b.dataset.act === "rup" && ri > 0) {
@@ -3309,6 +3408,7 @@ function tableDialog(existing) {
   const cur0 = curTable(), sameRR = S.tables.filter(x => (x.rr || "") === (t.rr || "")).sort(guideOrder);
   const seedTbl = existing ? null : (cur0 && (cur0.rr || "") === (t.rr || "") ? cur0 : sameRR[sameRR.length - 1] || cur0 || null);
   const rel = structuredClone(existing?.related || []);
+  const mid0 = t.layout ? t.layout === "mid" : !!existing && !hasPanels(existing) && [1, -1].every(d => trainsInTable().some(x => !x.copyOf && tStops(x).length > 1 && trainDir(x, tStops(x), existing.rows || []) === d));
   let marks = structuredClone(existing ? (existing.marksTodo ? [] : tableMarks(existing)) : seedTbl ? tableMarks(seedTbl) : (LS.get("lastMarks", null) || Core.DEFAULT_MARKS));
   const markSrcs = S.tables.filter(x => x.id !== existing?.id).sort((a, b) => ((a.rr || "") === (t.rr || "") ? 0 : 1) - ((b.rr || "") === (t.rr || "") ? 0 : 1) || guideOrder(a, b));
   dialog(`<h2>${existing ? "Table details" : "New table"}</h2>
@@ -3337,6 +3437,7 @@ function tableDialog(existing) {
       <label class="f" style="grid-column:1/-1"><span>Service</span><select id="dService">${T_SERVICE.map(([k, l]) => `<option value="${k}" ${(t.service || "") === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
       <label class="f" id="dPassBox" style="grid-column:1/-1" ${t.service === "freightPass" ? "" : "hidden"}><span>Passenger trains on Table</span><input id="dPassTables" value="${esc(t.passTables || "")}" placeholder="e.g. 4 (as the note says: “For Passenger Service, see Table 4”; several: 4, 5)"></label>
       <p class="small muted" style="grid-column:1/-1;margin:-4px 0 0">Suburban/commuter, freight-only, freight-and-passenger and mixed-with-no-times tables list their stations (add them in the Timetable grid, matched to the station layer) and take no trains, so an empty train list isn't flagged.</p>
+      <label class="row small" style="grid-column:1/-1;gap:6px;align-items:flex-start"><input type="checkbox" id="dMid" ${mid0 ? "checked" : ""}> <span><b>Station list in the middle</b> <span class="muted">(trains on the left read down, trains on the right read up). Leave it unticked when the stations are on one side and every train reads down.</span></span></label>
       <label class="row small" style="grid-column:1/-1;gap:6px;align-items:flex-start"><input type="checkbox" id="dCommuter" ${t.commuterTrains ? "checked" : ""}> <span><b>Commuter trains</b> <span class="muted">(a table of local or suburban trains printed in full, like NH Table 10; the station boards can hide its trains)</span></span></label>
       <label class="row small" style="grid-column:1/-1;gap:6px;align-items:flex-start"><input type="checkbox" id="dCondensed" ${t.condensed ? "checked" : ""}> <span><b>Condensed table</b> <span class="muted">(a summary box, like the Condensed Schedule of Florida Train). Not every leg shows an arrival or departure time or a train number, so missing times aren't flagged on this table.</span></span></label>
       <label class="f" style="grid-column:1/-1"><span>Table notes</span><textarea id="dTNotes" rows="2" placeholder="Other footnotes for this table">${esc(t.notes || "")}</textarea></label>
@@ -3366,6 +3467,7 @@ function tableDialog(existing) {
     LS.set("lastMarks", cleanMarks);
     const body = { ...(existing || { rows: [] }), hosted: $("dHosted").checked, condensed: $("dCondensed").checked, marks: cleanMarks, rr, tableNo: no, ...($("dWorkNo").value.trim() && !no ? { workNo: $("dWorkNo").value.trim() } : {}), page: $("dPage").value.trim(), title: $("dTitle").value.trim(), tableDateText: $("dNoDate")?.checked ? "" : dt, tableDate: $("dNoDate")?.checked ? "" : pd?.iso || "", tableDatePrecision: $("dNoDate")?.checked ? "" : pd?.precision || "", tz: $("dTz").value, basis: $("dBasis").value, notes: $("dTNotes").value, followUp: $("dTFollow").value.trim() };
     if (!body.followUp) delete body.followUp;
+    if (!existing || existing.layout || $("dMid").checked !== mid0) body.layout = $("dMid").checked ? "mid" : "down";   // a table that never had it set, left as it was, is still worked out
     if (existing) { if (rel.length) body.related = rel; else delete body.related; }
     if ($("dNoDate")?.checked) body.noDatePrinted = true; else delete body.noDatePrinted;
     if ($("dCommuter")?.checked) body.commuterTrains = true; else delete body.commuterTrains;
@@ -3416,6 +3518,7 @@ function tableDialog(existing) {
     $("dFromT").onchange = () => {
       const o = opts[+$("dFromT").value]; fromPick = null; $("dOk").textContent = "Start table"; if ($("dFromT").value === "" || !o) return;
       if (!$("dNo").value.trim()) $("dNo").value = o.t.tableNo || ""; if (!$("dTitle").value.trim()) $("dTitle").value = o.t.title || "";
+      if (o.t.layout) $("dMid").checked = o.t.layout === "mid";
       marks = structuredClone(tableMarks(o.t)); drawMarks();
       const hint = $("dMarks").closest("fieldset").querySelector("p"); if (hint) hint.textContent = `Copied from ${short}'s ${o.t.rr} ${tlab(o.t)}. Change them to match this table's explanation of signs.`;
       if (o.t.tz && TZS.includes(o.t.tz)) $("dTz").value = o.t.tz; if (o.t.basis && BASIS.includes(o.t.basis)) $("dBasis").value = o.t.basis;
@@ -3935,7 +4038,7 @@ function addSeveralDialog() {
   const t = curTable(); if (!t) return;
   dialog(`<h2>Add trains</h2>
     <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)&#10;trains sharing a column: 401-67 (connection)   ·   401>67 (through cars)"></textarea></label>
-    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Trains printed together in one column: <b>401-67</b> for a connection, <b>401&gt;67</b> for through cars (any of them can be another railroad's: <b>52-PC 428</b>). A line of dashes (<b>----</b>) starts the table's next half: the trains after it take their times there. Match each placeholder to the real train once you've entered that railroad.</p>
+    <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Trains printed together in one column: <b>401-67</b> for a connection, <b>401&gt;67</b> for through cars (any of them can be another railroad's: <b>52-PC 428</b>). A line of dashes (<b>----</b>) ${isMid(t) ? "starts the right-hand side: the trains after it read up." : "starts the table's next half: the trains after it take their times there."} Match each placeholder to the real train once you've entered that railroad.</p>
     <details style="margin-top:6px"><summary class="small">Pick numbers from another table</summary>
       <select id="dNosFrom" style="margin-top:6px"><option value="">Choose a table…</option>${S.tables.filter(x => x.id !== t.id && trainsInTableOf(x.id).length).map(x => `<option value="${esc(x.id)}">${esc(tableName(x))} · ${trainsInTableOf(x.id).length} trains</option>`).join("")}</select>
       <div id="dNosPick" class="pick-list" style="margin-top:6px"></div>
@@ -4172,6 +4275,8 @@ function addSeveralStep2(items) {
     if (withStops && !dupKind) for (const id of hereIds()) if (!useIds.includes(id)) useIds.push(id);
     for (const [i, x] of dupHere.entries()) { if (!isOn(x)) continue; const legs = stubFor.get("h" + i) || []; if (!legs.length) continue; const tgt = hereOf(x); if (!tgt) continue; fold(tgt.id, legs); useIds.push(tgt.id); }
     let rowsAdded = 0, filled = 0;
+    // stations in the middle: the trains typed after the dashes go on the right, reading up (Dylan, Dec 29)
+    if (isMid(curTable()) && [...add, ...dupHere].some(x => x.sec)) for (const x of [...add, ...dupHere]) { for (const id of new Set([idOfItem(x), x.done])) if (id && trainDoc(id)?.tables?.[T]) edit(id).tables[T].dir = x.sec ? "up" : "down"; delete x.sec; }
     const secById = new Map(); if ([...add, ...dupHere].some(x => x.sec)) for (const x of [...add, ...dupHere]) { const id = idOfItem(x) || (x.kind === "here" ? hereOf(x)?.id : null); if (id && x.sec != null) secById.set(id, x.sec); }
     if (withStops && useIds.length && hereOnly) { for (const id of useIds) filled += fillFromRows(id, null, secById.get(id)).added; }
     else if (withStops && useIds.length) {
@@ -7672,7 +7777,7 @@ function renderTableView(el, t) {
     const dp = (() => { const c = new Map(); mi.forEach(d => c.set(d, (c.get(d) || 0) + 1)); return [...c].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? 0; })();
     const miles = v => { const x = String(v || "").trim(); return /^\d+(\.\d+)?$/.test(x) ? (+x).toFixed(dp) : x; };
     // trains in both directions: reading-down columns on the left, the miles and stations in the middle, reading-up columns on the right (as the Guide prints it)
-    const downCols = pcols.filter(c => dirOf(c) > 0), upCols = pcols.filter(c => dirOf(c) < 0), both = panels.length === 1 && downCols.length > 0 && upCols.length > 0;
+    const downCols = pcols.filter(c => dirOf(c) > 0), upCols = pcols.filter(c => dirOf(c) < 0), both = panels.length === 1 && t.layout !== "down" && downCols.length > 0 && upCols.length > 0;
     const leftCols = both ? downCols : [], rightCols = both ? upCols : pcols;
     const stHead = `${hasMiles ? `<th class="tv-mi">Mls</th>` : ""}<th class="tv-st${both ? " tv-mid" : ""}">Station</th>`;
     const stCells = r => `${hasMiles ? `<td class="tv-mi">${esc(miles(r.miles))}</td>` : ""}<td class="tv-st${both ? " tv-mid" : ""}">${esc(S.stById.get(r.stationId)?.name || r.stationId)}<span class="muted"> ${esc(S.stById.get(r.stationId)?.state || "")}</span></td>`;
