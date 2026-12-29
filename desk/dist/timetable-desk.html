@@ -2955,6 +2955,20 @@ function pairStations(sids, ids) {
     for (const rid of rids) { pairRow(rid); n++; } }
   return n;
 }
+// Should a station get two rows by itself when trains are brought in (Dylan, Dec 29)? Yes when it's printed that way where the times come from:
+// this table's counterpart in the other guide decides if it lists the station, else any of these trains' other tables here that prints it on two rows.
+// Two times alone aren't enough (they can come from two tables printing one each), and a row that already has times here is left as it is.
+const printsPair = (tb, sid) => { const rs = tb?.rows || []; let has = false; for (let i = 0; i < rs.length; i++) if (!rs[i].divider && rs[i].stationId === sid) { if (pairedRow(rs, i)) return true; has = true; } return has ? false : null; };
+function rowInUse(t, sid) { const rids = new Set((t?.rows || []).filter(r => !r.divider && r.stationId === sid).map(r => r.rid)); return rids.size > 0 && allTrainDocs().some(x => x.tables?.[t.id] && (x.stops || []).some(q => q.tableId === t.id && rids.has(q.rid))); }
+function autoPair(sid, ids) {
+  const t = curTable(); if (!t || rowInUse(t, sid)) return false;
+  const refs = [...(t.carriedFrom?.source ? [{ source: t.carriedFrom.source, table: t.carriedFrom.table || t.id }] : []), ...(t.related || [])];
+  for (const o of refs) { const v = printsPair(carryCache.get(o.source)?.tables?.find(x => x.id === o.table), sid); if (v !== null) return v; }
+  for (const id of ids) { const x = trainDoc(id); for (const k of Object.keys(x?.tables || {})) { if (k === t.id) continue;
+    const rids = new Set((x.stops || []).filter(q => q.tableId === k && q.stationId === sid).map(q => q.rid)); if (!rids.size) continue;
+    const rs = tableById(k)?.rows || []; if (rs.some((r, i) => rids.has(r.rid) && pairedRow(rs, i))) return true; } }
+  return false;
+}
 // trains just brought in, on stations that have two rows here already: both times where their other tables have both
 function settlePairs(ids) {
   const rows = curTable()?.rows || [], set = new Set(ids);
@@ -4783,7 +4797,7 @@ function insertRowsInOrder(order, add, half, label) {
   return n;
 }
 function addSeveralStep2(items) {
-  const t = curTable(), T = S.tableId, dbl = new Set();
+  const t = curTable(), T = S.tableId, dbl = new Set(), dblSeen = new Set();
   const nm = x => String(x || "").toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
   const where = x => Object.keys(x.tables || {}).map(k => tableById(k)).filter(Boolean).map(tb => tableName(tb)).join(", ") || "no table";
   const exist = items.filter(x => x.kind === "exists"), dupHere = items.filter(x => x.kind === "here"), add = items.filter(x => x.kind !== "here");
@@ -4936,7 +4950,8 @@ function addSeveralStep2(items) {
     $("dSevStWrap").hidden = mode === "numbers" || mode === "here";
     const keep = new Map([...box.querySelectorAll("[data-stpick]")].map(c => [c.value, c.checked]));
     const list = mergedStations([...chosenExisting().filter(Boolean), ...stubIds(), ...hereIds()]);
-    box.innerHTML = list.map(e => `<label class="pick-row pick4"><input type="checkbox" data-stpick value="${esc(e.sid)}" ${keep.has(e.sid) ? (keep.get(e.sid) ? "checked" : "") : "checked"}><span class="pick-st">${esc(stName(e.sid))}${e.onTable ? ' <span class="muted small">· on this table</span>' : ""}</span><span class="pick-t">${esc([...e.trains].length > 2 ? [...e.trains].length + " trains" : [...e.trains].join(", "))}${e.times.length === 1 ? " " + esc(e.times[0]) : ""}</span><span style="display:flex;gap:4px;align-items:center">${e.both && canPair(e.sid) ? `<button type="button" class="small-btn dblbtn ${dbl.has(e.sid) ? "on" : ""}" data-dbl="${esc(e.sid)}" aria-pressed="${dbl.has(e.sid)}" title="${esc(e.both)}. Click to print this station on two rows, arriving and leaving">2 rows</button>` : ""}${below(e.sid)}</span></label>`).join("") || `<p class="small muted">None of these trains has stations entered yet${mode === "trains" ? "; they'll come in as blank columns" : ""}.</p>`;
+    { const ids = [...chosenExisting().filter(Boolean), ...stubIds(), ...hereIds()]; for (const e of list) if (e.both && !dblSeen.has(e.sid) && canPair(e.sid)) { dblSeen.add(e.sid); if (autoPair(e.sid, ids)) dbl.add(e.sid); } }
+    box.innerHTML = list.map(e => `<label class="pick-row pick4"><input type="checkbox" data-stpick value="${esc(e.sid)}" ${keep.has(e.sid) ? (keep.get(e.sid) ? "checked" : "") : "checked"}><span class="pick-st">${esc(stName(e.sid))}${e.onTable ? ' <span class="muted small">· on this table</span>' : ""}</span><span class="pick-t">${esc([...e.trains].length > 2 ? [...e.trains].length + " trains" : [...e.trains].join(", "))}${e.times.length === 1 ? " " + esc(e.times[0]) : ""}</span><span style="display:flex;gap:4px;align-items:center">${e.both && canPair(e.sid) ? `<button type="button" class="small-btn dblbtn ${dbl.has(e.sid) ? "on" : ""}" data-dbl="${esc(e.sid)}" aria-pressed="${dbl.has(e.sid)}" title="${esc(e.both)}. ${dbl.has(e.sid) ? "It comes in on two rows, as its other tables print it. Click for one row" : "Click to give this station two rows, arriving and leaving"}">2 rows</button>` : ""}${below(e.sid)}</span></label>`).join("") || `<p class="small muted">None of these trains has stations entered yet${mode === "trains" ? "; they'll come in as blank columns" : ""}.</p>`;
     shared = sharedRange(list); $("dSevShared").hidden = !shared;
     if (shared) $("dSevShared").textContent = `Only the shared stretch (${stName(list[shared[0]].sid)} – ${stName(list[shared[1]].sid)})`;
     // first time round, several trains with a stretch in common start with just that stretch ticked
@@ -5955,7 +5970,7 @@ async function renderTableWalk(el, src, r) {
           <div style="columns:3 14em;column-gap:18px;max-height:40vh;overflow:auto;border:1px solid var(--rule);border-radius:4px;padding:4px 6px">${(stSrc.rows || []).map((x, i) => x.divider ? (x.label || x.panel ? `<div class="muted" style="break-inside:avoid;font-style:italic">${esc(x.panel ? "New panel" + (x.label ? ": " : "") : "")}${esc(x.label || "")}</div>` : "") : `<label class="row" style="gap:5px;break-inside:avoid"><input type="checkbox" data-wkst="${esc(x.rid)}" data-wki="${i}" checked> ${esc(nm(x))}</label>`).join("")}</div>
           ${cross ? "" : `<label class="row" style="gap:6px;margin-top:6px"><input type="checkbox" id="wkStRows" checked> Also take the unticked stations' rows off ${esc(tlab(stTbl))} (rows no train here has a time at)</label>`}
           <div class="muted" style="margin-top:4px">Times at unticked stations are left out (they stay on the ${esc(oShort)} table). Shift-click ticks or unticks a run.</div></div></details>` : ""; })()}
-      ${wkPairs.length ? `<div class="small" style="margin-top:10px"><b>Two rows, arriving and leaving</b> <span class="muted">(trains there have both times; tick a station if ${esc(tlab(stTbl))} prints it on two rows, or leave it and both times go in one box)</span><div class="row" style="gap:4px 14px;flex-wrap:wrap;margin-top:4px">${wkPairs.map(sid => `<label class="row" style="gap:5px"><input type="checkbox" data-wkdbl="${esc(sid)}"> ${esc(S.stById.get(sid)?.name || sid)}</label>`).join("")}</div></div>` : ""}
+      ${wkPairs.length ? `<div class="small" style="margin-top:10px"><b>Two rows, arriving and leaving</b> <span class="muted">(trains there have both times. Ticked where ${esc(oShort)}'s table prints two rows; an unticked one gets both times in one box)</span><div class="row" style="gap:4px 14px;flex-wrap:wrap;margin-top:4px">${wkPairs.map(sid => `<label class="row" style="gap:5px"><input type="checkbox" data-wkdbl="${esc(sid)}" ${printsPair(stSrc, sid) && !rowInUse(tableById(stTbl.id) || stTbl, sid) ? "checked" : ""}> ${esc(S.stById.get(sid)?.name || sid)}</label>`).join("")}</div></div>` : ""}
       <div class="row" style="gap:8px;margin-top:10px"><button class="primary" id="wkAddTr">Add the ticked trains and check their times →</button><button class="small-btn" id="wkSkip">No trains from it: open the grid</button></div>
     </div>` : `<div class="card">
       <h3 style="margin:0 0 4px">Step 1 of 3 · Next table</h3>
@@ -6499,6 +6514,8 @@ async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", u
     if (split) { linkSplit(have0.id, id); ids.push(have0.id); }
     ids.push(id);
   }
+  // stations this table has on two rows: each train's two times on their own rows, and one it lacks filled in from its other tables here
+  if (mode !== "same" && ids.length) { const was = S.tableId; S.tableId = tid; try { settlePairs(ids); } finally { S.tableId = was; } }
   await flushMany([...new Set(ids)]);
   return ids.length;
 }
