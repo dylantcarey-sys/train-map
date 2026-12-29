@@ -13,5 +13,6 @@ For each batch of page photos. Everything works on local copies in `/home/claude
 7. `verify "PC 13"`: problems that are new and gone, links left hanging, and pictures of the table (`shot_*.png`).
 8. `plan`: the writes in batches of 50, pinned to their versions, and the deletes. Check `presence/desk` first, send them, then load a fresh dump.
 9. `python3 scripts/check/gis_check.py`: stations whose served-by lacks the train's railroad for the guide's date. Add real ones to the GIS list (Project doc `claude/gis-changes-1968.md`).
+10. `python3 scripts/check/sweep.py PC`: a last look at every timed table of a railroad once it is all entered.
 
 Save table data first; make any Desk code change afterwards, on its own.

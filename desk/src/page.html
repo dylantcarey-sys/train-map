@@ -664,6 +664,7 @@ body.view-only .home table.tbls td.act, body.view-only #trainsPanel, body.view-o
     </label>
     <div class="span2 row" style="align-items:center;flex-wrap:nowrap"><span class="small muted grow" id="tableSummary"></span><span id="tStatusBox"></span><button id="btnEditTable">Edit table</button></div>
     <div class="span2 row" style="align-items:center;flex-wrap:wrap;gap:6px"><button id="btnPrevTable" class="small-btn" title="The previous table in the Guide (by page), whichever railroad">‹ Previous table</button><button id="btnNextTable" class="small-btn" title="The next table in the Guide (by page)">Next table ›</button><select id="selRecent" class="grow" aria-label="Recently edited trains"></select></div>
+    <div class="small" id="tsRel" style="grid-column:1/-1" hidden></div>
   </section>
 
   <div class="main" id="main">
@@ -1360,6 +1361,8 @@ function renderContext() {
   $("selTable").innerHTML = S.tables.length ? [...byRR].map(([k, ts]) => `<optgroup label="${esc(rrLabel(S.railroads.find(r => r.abbrev === k) || { abbrev: k || "No railroad" }))}">${ts.map(t => `<option value="${esc(t.id)}" ${t.id === S.tableId ? "selected" : ""}>${esc(tableName(t))}</option>`).join("")}</optgroup>`).join("") : `<option value="">${S.sourceId ? "No tables yet: start one" : "Pick a source first"}</option>`;
   const t = curTable();
   $("tableSummary").innerHTML = t ? [S.railroads.some(r => r.abbrev === t.rr) && `<button class="linkish" id="tsRR" title="This railroad's section in the guide: offices, lines and all its tables">${esc(rrLabel(S.railroads.find(r => r.abbrev === t.rr)))} in this guide</button>`, t.title && esc(t.title), t.tableDateText ? `Table dated ${esc(t.tableDateText)}` : t.noDatePrinted && "no date printed", t.page && `page ${esc(t.page)}`, `times ${esc(t.tz || "?")}, ${esc(t.basis || "Not stated")}`, t.condensed && "condensed table", stationsOnly(t) && `<b>${esc(tServiceLabel(t))}</b>`, t.service === "freightPass" && passTablesOf(t).some(x => x.t) && passTablesOf(t).filter(x => x.t).map(x => `<button class="linkish" data-tspass="${esc(x.t.id)}" title="The passenger trains on this line">Passenger trains: Table ${esc(tno(x.t))}</button>`).join(" "), t.marksTodo && `<button class="linkish" id="tsMarks" style="color:var(--warn,#b45309)" title="Added with several tables at once: enter this table's explanation of signs">Reference marks not entered yet</button>`].filter(Boolean).join(" · ") : "";
+  $("tsRel").innerHTML = t?.related?.length ? relHTML(t) : ""; $("tsRel").hidden = !t?.related?.length;
+  document.querySelectorAll("[data-tsrel]").forEach(b => b.onclick = () => goTo({ ...JSON.parse(b.dataset.tsrel), train: "", mode: S.mode || "grid" }));
   if ($("tsMarks")) $("tsMarks").onclick = () => tableDialog(curTable());
   document.querySelectorAll("[data-tspass]").forEach(b => b.onclick = () => goTo({ table: b.dataset.tspass, train: "", mode: S.mode || "train" }));
   if ($("tsRR")) $("tsRR").onclick = () => { const r = S.railroads.find(x => x.abbrev === t.rr); if (!r) return; rrSel = r.id; LS.set("rrSel", r.id); LS.set("rrTab", "g:" + S.sourceId); showPage("railroads"); };
@@ -3277,6 +3280,27 @@ document.addEventListener("input", e => {
 document.addEventListener("change", e => { if (e.target.id === "dNoDate" && $("dTDate")) { $("dTDate").disabled = e.target.checked; $("dTDate").placeholder = e.target.checked ? "No date printed" : "e.g. September 24, 1944"; } });
 document.addEventListener("change", e => { if (e.target.id === "dKind") e.target.dispatchEvent(new Event("input", { bubbles: true })); });
 
+// the tables of other guides that carried this table's service (Dylan, Dec 29): any number of them, so a table split in two or two
+// combined into one both show. Kept on both tables: related [{source, table, rr, no, title}].
+const relEnt = (sid, t) => ({ source: sid, table: t.id, rr: t.rr || "", no: t.tableNo || "", title: t.title || "" });
+const relKey = x => `${x.source}|${x.table}`;
+const guideShort = sid => (S.sources.find(s => s.id === sid)?.name || sid).replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "");
+// put this table on (or take it off) the other guide's table
+async function relMirror(ent, me, on) {
+  const ref = S.db.doc(`sources/${ent.source}/tables/${ent.table}`), d = await ref.get(); if (!d.exists) return;
+  const o = structuredClone(d.data()), rest = (o.related || []).filter(x => relKey(x) !== relKey(me));
+  o.related = on ? [...rest, me] : rest; if (!o.related.length) delete o.related;
+  await ref.set(o);
+}
+// "Nov 1970: PC Table 26, combined with Table 47 here" for the line under a table's name
+function relHTML(t) {
+  const by = new Map(); for (const x of t?.related || []) { if (!by.has(x.source)) by.set(x.source, []); by.get(x.source).push(x); }
+  return [...by].sort((a, b) => (S.sources.find(s => s.id === a[0])?.date || "").localeCompare(S.sources.find(s => s.id === b[0])?.date || "")).map(([sid, xs]) => {
+    const keys = new Set(xs.map(relKey)), also = S.tables.filter(o => o.id !== t.id && (o.related || []).some(x => keys.has(relKey(x)))).sort(guideOrder);
+    const seen = new Map(), lab = (rr, no, title) => { const l = `${esc(rr)} ${no ? "Table " + esc(no) : esc(title || "(no number)")}`, n = (seen.get(l) || 0) + 1; seen.set(l, n); return n > 1 ? `${l} (part ${n})` : l; };   // a table entered in parts
+    return `<span class="relline"><b>${esc(guideShort(sid))}:</b> ${xs.map(x => `<button class="linkish" data-tsrel='${esc(JSON.stringify({ source: x.source, table: x.table }))}' title="${esc(x.title)}">${lab(x.rr, x.no, x.title)}</button>`).join(", ")}${also.length ? (seen.clear(), "") + ` <span class="muted">(shared with ${also.map(o => `<button class="linkish" data-tsrel='${esc(JSON.stringify({ source: S.sourceId, table: o.id }))}' title="${esc(o.title || "")}">${lab(o.rr, o.tableNo, o.title)}</button>`).join(", ")} here)</span>` : ""}</span>`;
+  }).join(" · ");
+}
 function tableDialog(existing) {
   // a new table's time zone starts as the zone of the table added most recently (any railroad)
   const lastTz = () => { const byNew = S.tables.filter(x => x.createdAt && x.tz).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]; return byNew?.tz || LS.get("lastTz", "") || curTable()?.tz || "ET"; };
@@ -3284,6 +3308,7 @@ function tableDialog(existing) {
   // a new table starts with the marks of the table before it: the one you're on if it's the same railroad, else that railroad's latest
   const cur0 = curTable(), sameRR = S.tables.filter(x => (x.rr || "") === (t.rr || "")).sort(guideOrder);
   const seedTbl = existing ? null : (cur0 && (cur0.rr || "") === (t.rr || "") ? cur0 : sameRR[sameRR.length - 1] || cur0 || null);
+  const rel = structuredClone(existing?.related || []);
   let marks = structuredClone(existing ? (existing.marksTodo ? [] : tableMarks(existing)) : seedTbl ? tableMarks(seedTbl) : (LS.get("lastMarks", null) || Core.DEFAULT_MARKS));
   const markSrcs = S.tables.filter(x => x.id !== existing?.id).sort((a, b) => ((a.rr || "") === (t.rr || "") ? 0 : 1) - ((b.rr || "") === (t.rr || "") ? 0 : 1) || guideOrder(a, b));
   dialog(`<h2>${existing ? "Table details" : "New table"}</h2>
@@ -3316,6 +3341,11 @@ function tableDialog(existing) {
       <label class="row small" style="grid-column:1/-1;gap:6px;align-items:flex-start"><input type="checkbox" id="dCondensed" ${t.condensed ? "checked" : ""}> <span><b>Condensed table</b> <span class="muted">(a summary box, like the Condensed Schedule of Florida Train). Not every leg shows an arrival or departure time or a train number, so missing times aren't flagged on this table.</span></span></label>
       <label class="f" style="grid-column:1/-1"><span>Table notes</span><textarea id="dTNotes" rows="2" placeholder="Other footnotes for this table">${esc(t.notes || "")}</textarea></label>
       <label class="f" style="grid-column:1/-1"><span>Follow-up</span><textarea id="dTFollow" rows="2" placeholder="Something still to do on this table, e.g. connecting trains printed on it aren't entered yet (shows on the table and in Home's Needs a look until cleared)">${esc(t.followUp || "")}</textarea></label>
+      ${existing ? `<fieldset style="grid-column:1/-1"><legend>The same service in other guides</legend>
+        <p class="small muted" style="margin:0 0 6px">Add every table that carried these trains. Several is fine: a table later split in two, or two later combined into one.</p>
+        <div id="dRelList" style="display:flex;flex-direction:column;gap:4px;margin:0 0 6px"></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap"><select id="dRelSrc" aria-label="Guide" style="width:auto"></select><select id="dRelT" class="grow" aria-label="Table" style="width:auto;min-width:14em"></select><button type="button" class="small-btn" id="dRelAdd">＋ Add</button></div>
+      </fieldset>` : ""}
     </div>
     <p class="small muted">The time zone fills in for stations that don't have one in the station list. Each station's own zone is used where it has one.</p>`, existing ? "Save" : "Start table", async () => {
     let rr = $("dRR").value;
@@ -3336,6 +3366,7 @@ function tableDialog(existing) {
     LS.set("lastMarks", cleanMarks);
     const body = { ...(existing || { rows: [] }), hosted: $("dHosted").checked, condensed: $("dCondensed").checked, marks: cleanMarks, rr, tableNo: no, ...($("dWorkNo").value.trim() && !no ? { workNo: $("dWorkNo").value.trim() } : {}), page: $("dPage").value.trim(), title: $("dTitle").value.trim(), tableDateText: $("dNoDate")?.checked ? "" : dt, tableDate: $("dNoDate")?.checked ? "" : pd?.iso || "", tableDatePrecision: $("dNoDate")?.checked ? "" : pd?.precision || "", tz: $("dTz").value, basis: $("dBasis").value, notes: $("dTNotes").value, followUp: $("dTFollow").value.trim() };
     if (!body.followUp) delete body.followUp;
+    if (existing) { if (rel.length) body.related = rel; else delete body.related; }
     if ($("dNoDate")?.checked) body.noDatePrinted = true; else delete body.noDatePrinted;
     if ($("dCommuter")?.checked) body.commuterTrains = true; else delete body.commuterTrains;
     if ($("dService").value) body.service = $("dService").value; else delete body.service;
@@ -3346,12 +3377,31 @@ function tableDialog(existing) {
     if (!existing) { body.createdAt = new Date().toISOString(); LS.set("lastTz", body.tz); }
     remember(`${tablesPath()}/${id}`, existing || null);
     try { await S.db.doc(`${tablesPath()}/${id}`).set(body); } catch { return "Couldn't save the table."; }
+    if (existing) {   // the other guides' tables point back at this one
+      const me = relEnt(S.sourceId, { ...body, id }), was = existing.related || [], now = new Set(rel.map(relKey)), had = new Set(was.map(relKey));
+      try { for (const x of rel) if (!had.has(relKey(x))) await relMirror(x, me, true); for (const x of was) if (!now.has(relKey(x))) await relMirror(x, me, false); }
+      catch { notice("Saved here, but the other guide's table couldn't be updated."); }
+    }
     const picked = [...document.querySelectorAll("#dRosterList [data-rpick]:checked")].map(c => c.dataset.rpick);
     if (!existing && picked.length) { let ord = Date.now(); for (const tid of picked) { const w = edit(tid); w.tables = { ...(w.tables || {}), [id]: { order: ord++, status: "created" } }; } }
     // made Mixed: its trains take the Mixed service tag
     if (body.service === "mixed" && existing?.service !== "mixed") for (const x of allTrainDocs()) if (x.tables?.[id] && !x.copyOf && !(x.tags || []).includes("mixed")) { const w = edit(x.id); w.tags = [...(w.tags || []), "mixed"]; }
     S.tableId = id; LS.set("table", id); render();
   });
+  if (existing) {
+    const others = S.sources.filter(x => x.id !== S.sourceId && x.date).sort((a, b) => Math.abs(isoDays(a.date) - isoDays(src?.date)) - Math.abs(isoDays(b.date) - isoDays(src?.date))), cache = new Map(); let shown = [];
+    const near = [existing, ...S.tables].flatMap(x => x.related || [])[0]?.source || carrySource()?.id || others[0]?.id || "";
+    $("dRelSrc").innerHTML = others.map(x => `<option value="${esc(x.id)}" ${x.id === near ? "selected" : ""}>${esc(guideShort(x.id))}</option>`).join("");
+    const drawRel = () => { $("dRelList").innerHTML = rel.length ? rel.map((x, i) => `<div class="row small" style="gap:6px"><span class="grow"><b>${esc(guideShort(x.source))}</b> ${esc(x.rr)} ${x.no ? "Table " + esc(x.no) : "(no number)"}${x.title ? " — " + esc(x.title) : ""}</span><button type="button" class="small-btn ghost" data-relx="${i}" aria-label="Remove">✕</button></div>`).join("") : `<span class="small muted">None yet.</span>`;
+      document.querySelectorAll("[data-relx]").forEach(b => b.onclick = () => { rel.splice(+b.dataset.relx, 1); drawRel(); drawTs(); }); };
+    const drawTs = async () => { const sid = $("dRelSrc")?.value; if (!sid) return;
+      if (!cache.has(sid)) { $("dRelT").innerHTML = `<option value="">Reading ${esc(guideShort(sid))}…</option>`; try { const q = await S.db.collection(`sources/${sid}/tables`).get(); cache.set(sid, q.docs.map(d => ({ id: d.id, ...d.data() }))); } catch { cache.set(sid, []); } if ($("dRelSrc")?.value !== sid) return; }
+      const has = new Set(rel.map(relKey)), rrs = new Set([existing.rr, ...rrSuccessors(S.railroads.find(r => r.abbrev === existing.rr)).map(r => r.abbrev)]), pg = t => parseInt(t.page, 10) || 1e9;
+      shown = cache.get(sid).filter(t => !has.has(`${sid}|${t.id}`)).sort((a, b) => (rrs.has(a.rr) ? 0 : 1) - (rrs.has(b.rr) ? 0 : 1) || String(a.rr).localeCompare(String(b.rr)) || pg(a) - pg(b) || String(a.tableNo || "").localeCompare(String(b.tableNo || ""), undefined, { numeric: true }));
+      $("dRelT").innerHTML = shown.length ? `<option value="">— pick a table —</option>` + shown.map((t, i) => `<option value="${i}">${esc(t.rr || "")} ${esc(tlab(t))}${t.page ? " · p. " + esc(t.page) : ""}</option>`).join("") : `<option value="">No tables entered</option>`; };
+    const addRel = () => { const t = shown[+$("dRelT").value]; if ($("dRelT").value === "" || !t) return; rel.push(relEnt($("dRelSrc").value, t)); drawRel(); drawTs(); };
+    $("dRelSrc").onchange = drawTs; $("dRelAdd").onclick = addRel; drawRel(); drawTs();
+  }
   const pagePrefill = () => { if (existing || $("dPage").value.trim()) return; const r = S.railroads.find(x => x.abbrev === $("dRR").value); const pr = r && rrPageRange(S.sourceId, r); if (pr) $("dPage").value = String(pr[0]); };
   // start from a table of the nearest guide right here (Dylan, Dec 27), as the table walk does, then pick its trains in the walk's step 2
   let fromPick = null;   // set while a table of the other guide is picked: Start table copies it, then saves this window's fields on it
@@ -5681,7 +5731,9 @@ async function carryTable(src, t, mode, page, date, rr0, opts = {}) {
   if (opts.title != null) tb.title = String(opts.title).trim();
   if (opts.noDate) { tb.noDatePrinted = true; for (const k of ["tableDate", "tableDatePrecision", "tableDateText"]) delete tb[k]; } else delete tb.noDatePrinted;
   tb.carriedFrom = { source: src.id, mode, ...(tid !== t.id || asRR ? { table: t.id, rr: t.rr } : {}) }; tb.createdAt = new Date().toISOString();
+  tb.related = [relEnt(src.id, t)];   // its own link, not the other table's
   await S.db.doc(`${tablesPath()}/${tid}`).set(tb);
+  try { await relMirror(tb.related[0], relEnt(S.sourceId, { ...tb, id: tid }), true); } catch { }
   if (opts.tid) opts.tid.value = tid;
   return carryTrainsInto(src, t, tid, opts.only || null, { mode, asRR, unconf });
 }
