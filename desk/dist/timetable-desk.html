@@ -224,6 +224,9 @@ table.grid tr:hover td.st { background: var(--accent-soft); }
 table.grid tbody td { padding-top: 0; padding-bottom: 0; }
 table.grid tbody td input { padding-top: 2px; padding-bottom: 2px; }
 table.grid tbody td .stline button { padding-top: 0; padding-bottom: 0; }
+.gridhalves { display: flex; flex-direction: column; gap: 18px; }
+.gridhalves table.grid { width: auto; }
+table.grid th.tr .halfbtn { display: block; margin: 3px auto 0; font-size: 11px; white-space: normal; }
 table.grid thead th { position: sticky; top: var(--hdrTop, 0px); z-index: 3; }
 #stopTable .rolebtn { font-size: 11.5px; padding: 1px 5px; color: var(--muted); border: 1px solid transparent; border-radius: 4px; }
 .cell.disp { font-style: italic; text-decoration: underline dotted; }
@@ -2096,31 +2099,33 @@ function restoreFocus(f) {
 }
 // the grid box shows the header plus up to 20 station rows (and the add-row line) before it scrolls
 function sizeGrid() {
-  const gw = document.querySelector("#entry .gridwrap"); if (!gw) return;
-  const head = gw.querySelector("thead")?.offsetHeight || 0, add = gw.querySelector("tr.addrow")?.offsetHeight || 0;
-  const trs = [...gw.querySelectorAll("tbody tr[data-r]")]; let h = 0, n = 0;
-  for (const tr of trs) { if (n >= 20) break; h += tr.offsetHeight; if (!tr.classList.contains("divrow")) n++; }
-  const rowH = trs.find(t => !t.classList.contains("divrow"))?.offsetHeight || 30;
-  if (n < 20) h += (20 - n) * rowH;
-  const want = head + h + add + 2 + (gw.offsetHeight - gw.clientHeight);
-  gw.style.maxHeight = Math.min(want, Math.max(320, innerHeight - 24)) + "px";   // never taller than the window, so the frozen header stays in view
+  const gws = [...document.querySelectorAll("#entry .gridwrap")];
+  for (const gw of gws) {
+    const head = gw.querySelector("thead")?.offsetHeight || 0, add = gw.querySelector("tr.addrow")?.offsetHeight || 0;
+    const trs = [...gw.querySelectorAll("tbody tr[data-r]")], most = gws.length > 1 ? 1e9 : 20; let h = 0, n = 0;   // a table in halves: each half shows all its rows, if the window has room
+    for (const tr of trs) { if (n >= most) break; h += tr.offsetHeight; if (!tr.classList.contains("divrow")) n++; }
+    const rowH = trs.find(t => !t.classList.contains("divrow"))?.offsetHeight || 30;
+    if (n < 20) h += (20 - n) * rowH;
+    const want = head + h + add + 2 + (gw.offsetHeight - gw.clientHeight);
+    gw.style.maxHeight = Math.min(want, Math.max(320, innerHeight - 24)) + "px";   // never taller than the window, so the frozen header stays in view
+  }
 }
 addEventListener("resize", () => { sizeGrid(); pinGridHead(); });
 // the grid scrolls inside its box, but the whole page scrolls too: when the box's top goes above the window, push the frozen header down by that much so it stays at the top of the screen
 function pinGridHead() {
-  const gw = document.querySelector("#entry .gridwrap"); if (!gw) return;
-  const r = gw.getBoundingClientRect(), hh = gw.querySelector("thead")?.offsetHeight || 0;
-  const off = Math.max(0, Math.min(-r.top, gw.clientHeight - hh - 30));
-  gw.style.setProperty("--hdrTop", off + "px");
+  for (const gw of document.querySelectorAll("#entry .gridwrap")) {
+    const r = gw.getBoundingClientRect(), hh = gw.querySelector("thead")?.offsetHeight || 0;
+    const off = Math.max(0, Math.min(-r.top, gw.clientHeight - hh - 30));
+    gw.style.setProperty("--hdrTop", off + "px");
+  }
 }
 addEventListener("scroll", pinGridHead, { passive: true });
 function renderEntry() {
   // keep the page and the grid / stop list where they were scrolled
-  const box = document.querySelector("#entry .gridwrap, #entry .stopwrap"), kind = box?.classList.contains("gridwrap") ? "grid" : "stops";
-  const st = box ? { top: box.scrollTop, left: box.scrollLeft } : null, wy = scrollY, wx = scrollX;
+  const sel = document.querySelector("#entry .gridwrap") ? "#entry .gridwrap" : "#entry .stopwrap";
+  const st = [...document.querySelectorAll(sel)].map(b => ({ top: b.scrollTop, left: b.scrollLeft })), wy = scrollY, wx = scrollX;
   const fk = focusKey(); renderEntryInner(); sizeGrid(); restoreFocus(fk);
-  const nb = document.querySelector(kind === "grid" ? "#entry .gridwrap" : "#entry .stopwrap");
-  if (st && nb) { nb.scrollTop = st.top; nb.scrollLeft = st.left; }
+  document.querySelectorAll(sel).forEach((b, i) => { if (st[i]) { b.scrollTop = st[i].top; b.scrollLeft = st[i].left; } });
   scrollTo(wx, wy); pinGridHead();
   if (daysOfferFor && daysOfferFor.id === S.trainId && S.mode !== "grid") offerDaysBelow(daysOfferFor.id, daysOfferFor.i, true); else if (daysOfferFor) daysOfferFor = null;
 }
@@ -2866,6 +2871,22 @@ function renderRowTz(tr, st) {
 // How the Guide prints a table (Dylan, Dec 29; Edit table): layout "mid" has the stations in the middle, trains on the left reading down
 // and trains on the right reading up; "down" has them on one side with every train reading down; not set: worked out from the trains.
 const hasPanels = t => { let seen = false; for (const r of t?.rows || []) { if (r.divider && r.panel && seen) return true; if (!r.divider) seen = true; } return false; };
+// A table in halves (Dylan, Dec 30: the grid shows each half as its own table, with only its own trains): which halves each train is in. A train with
+// times is where its times are; one with none yet is where it was added (tables[T].half), else with its column's train, else with the train before it.
+const rowHalves = rows => { const m = []; let h = 0, seen = false; for (const r of rows) { if (r.divider && r.panel && seen) { h++; seen = false; } if (!r.divider) seen = true; m.push(h); } return m; };
+function trainHalves(t, trs, rows) {
+  const rh = rowHalves(rows), n = Math.max(0, ...rh) + 1, at = new Map(rows.map((r, i) => [r.rid, rh[i]])), out = new Map(); let last = 0;
+  const timed = tr => new Set([...tStops(tr).map(x => x.rid), ...(mem(tr)?.onlyRows || [])].filter(id => at.has(id)).map(id => at.get(id)));
+  const own = new Map(trs.map(tr => [tr.id, timed(tr)]));
+  for (const tr of trs) {
+    let h = own.get(tr.id); const m = mem(tr) || {};
+    if (!h.size && Number.isInteger(m.half)) h = new Set([Math.min(m.half, n - 1)]);
+    if (!h.size && m.col && own.get(m.col)?.size) h = new Set([[...own.get(m.col)][0]]);
+    if (!h.size) h = new Set([last]);
+    out.set(tr.id, h); last = Math.max(...h);
+  }
+  return { rh, n, of: out };
+}
 const isMid = t => t?.layout === "mid" && !hasPanels(t);
 // Arriving and leaving rows (Dylan, Dec 29): a row's `ad` {down, up} ("arr" / "dep") says which side a plain time typed there goes on, for trains
 // reading down and trains reading up. Not set, it's worked out: a station on two rows is arriving on the one a train meets first and leaving on
@@ -3526,7 +3547,45 @@ function renderGrid(el, t) {
     </div>` : ""}
     <div class="row" style="gap:8px;align-items:center">${trs.length > 1 ? `<button id="btnGridColumns" class="small-btn" title="Which trains share a column in the read-only table view, and the column headings">Columns in the table view…</button>` : ""}</div>
     <p class="small muted" style="margin:0">Moving rows only changes this grid; each train keeps its own stop order (see One train). The ↓/↑ beside a train number shows whether it reads down or up the table, which decides where a new time you type here goes in its stops. Columns stay in the order you add them; use ‹ › to rearrange. A train already entered on another table can be added with <b>Add existing train</b> on the left.</p>`;
+  // a table in halves: one table per half, each with its own trains (Dylan, Dec 30)
+  const halves = !mid && hasPanels({ rows }) ? trainHalves(t, trs, rows) : null;
+  const halfOf = k => trs.filter(tr => halves.of.get(tr.id).has(k));
+  if (halves) splitGrid();
+  function splitGrid() {
+    const tbl = $("grid"), wrap = tbl.closest(".gridwrap"), lead = (showOrd ? 2 : 1) + nM + nAd, box = document.createElement("div");
+    const body = tbl.tBodies[0], trEls = [...body.rows], head = tbl.tHead.rows[0]; tbl.removeAttribute("id");
+    box.id = "grid"; box.className = `gridhalves ${tbl.classList.contains("compact") ? "compact" : ""} ${tbl.classList.contains("rowc") ? "rowc" : ""}`;
+    wrap.before(box);
+    const parts = Array.from({ length: halves.n }, (_, k) => {
+      if (!k) return { wrap, tbl, body, head };
+      const w = wrap.cloneNode(false), tb = tbl.cloneNode(false), th = tbl.tHead.cloneNode(true), bd = document.createElement("tbody"); tb.append(th, bd); w.append(tb);
+      // the heading's own buttons work from every half
+      th.querySelectorAll("[id]").forEach(b => { const id = b.id; b.removeAttribute("id"); if (id === "btnColCompact" || id === "btnRowCompact") b.onclick = () => $(id)?.click(); else b.dataset.addhalf = id; });
+      return { wrap: w, tbl: tb, body: bd, head: th.rows[0] };
+    });
+    let h = 0; for (const tr of trEls) {   // each row goes to its half; the "add stations above" row goes with the row after it, the last one stays at the end
+      if (tr.dataset.r !== undefined) h = halves.rh[+tr.dataset.r]; else { const nx = tr.nextElementSibling; h = nx?.dataset.r !== undefined ? halves.rh[+nx.dataset.r] : halves.n - 1; }
+      tr._half = h; }
+    for (const tr of trEls) if (tr._half) parts[tr._half].body.append(tr);
+    parts.forEach((p, k) => {
+      const drop = trs.map((tr, i) => halves.of.get(tr.id).has(k) ? -1 : i).filter(i => i >= 0);
+      for (const tr of [p.head, ...p.body.rows]) {
+        if (tr !== p.head && (tr.dataset.r === undefined || tr.classList.contains("divrow"))) { const c = tr.lastElementChild; c.colSpan = Math.max(1, c.colSpan - drop.length); continue; }
+        const kids = [...tr.children]; for (const i of drop) kids[lead + i].remove();
+      }
+      const ths = [...p.head.querySelectorAll("th.tr")], ed = (th, d) => th?.querySelector(`.colmove [data-move="${d}"]`)?.replaceWith(document.createElement("span")); ed(ths[0], -1); ed(ths[ths.length - 1], 1);
+      // a train with no times yet can be put in the other half
+      halfOf(k).forEach((tr, i) => { if (tStops(tr).length || tr.copyOf) return; const b = document.createElement("button"); const to = k + 1 < halves.n ? k + 1 : 0; b.type = "button"; b.className = "small-btn halfbtn"; b.dataset.tohalf = to; b.dataset.train = tr.id; b.textContent = to > k ? "↓ to the table below" : "↑ to the first table"; b.title = "This train has no times yet: move it to the other half of the table"; ths[i].append(b); });
+      p.body.querySelector("tr.divrow .divtxt")?.replaceChildren(document.createTextNode(rows[+p.body.querySelector("tr.divrow").dataset.r]?.label || (k ? "Second half" : "First half")));
+      p.wrap.dataset.half = k; box.append(p.wrap);
+    });
+  }
   const g = $("grid");
+  if (halves) g.addEventListener("click", e => {
+    const ab = e.target.closest("[data-addhalf]"), th = e.target.closest("[data-tohalf]");
+    if (ab) { S.addHalf = +ab.closest(".gridwrap").dataset.half; const id = ab.dataset.addhalf; if (id === "btnAddCol") addCol("", S.addHalf); else $(id)?.onclick({ half: S.addHalf }); }
+    if (th) { edit(th.dataset.train).tables[S.tableId].half = +th.dataset.tohalf; renderEntry(); }
+  });
   // stations in the middle: move the station cells between the two groups of trains
   if (mid) for (const tr of [...g.rows]) {
     const lead = (showOrd ? 2 : 1) + nM, kids = [...tr.children];
@@ -3618,22 +3677,22 @@ function renderGrid(el, t) {
   };
   $("btnApplyOrd") && ($("btnApplyOrd").onclick = applyOrder);
   $("btnResetOrd") && ($("btnResetOrd").onclick = () => { S.ordPending.clear(); renderEntry(); });
-  $("btnAddNums").onclick = () => addSeveralDialog();
+  $("btnAddNums").onclick = e => { addSeveralDialog(); S.addHalf = halves ? e?.half ?? 0 : null; };
   $("btnRowCompact").onclick = () => { LS.set("rowCompact", !LS.get("rowCompact", false)); renderEntry(); };
   $("btnColCompact").onclick = () => { LS.set("colCompact", !LS.get("colCompact", false)); renderEntry(); };
-  $("btnAddCols").onclick = () => dialog(`<h2>Add several trains</h2>
+  $("btnAddCols").onclick = e0 => dialog(`<h2>Add several trains</h2>
     <label class="f"><span>How many train columns?</span><input id="dNCols" type="number" min="1" max="60" value="5" inputmode="numeric" style="width:90px"></label>
     ${mid ? `<label class="f"><span>Side</span><select id="dNSide"><option value="down">Left of the stations, reading down</option><option value="up">Right of the stations, reading up</option></select></label>` : ""}<p class="small muted">Adds that many empty columns${mid ? "" : " at the right"}, ready for their numbers. To type the numbers up front instead, use <b>Add several</b> in the Trains list.</p>`, "Add columns", () => {
     const n = parseInt($("dNCols").value, 10); if (!(n >= 1 && n <= 60)) return "Type a number from 1 to 60.";
-    const side = $("dNSide")?.value, ids = makeTrains(Array(n).fill("")); if (side) ids.forEach(id => { edit(id).tables[S.tableId].dir = side; });
+    const side = $("dNSide")?.value, ids = makeTrains(Array(n).fill("")); if (side) ids.forEach(id => { edit(id).tables[S.tableId].dir = side; }); if (halves) ids.forEach(id => { edit(id).tables[S.tableId].half = e0?.half ?? 0; });
     renderEntry(); renderTrainList(); setTimeout(() => $("grid")?.querySelector(`th input[data-k="no"][data-train="${ids[0]}"]`)?.focus(), 0);
   });
-  const addCol = dir => {
+  const addCol = (dir, half) => {
     const id = uid(); const last = trs[trs.length - 1];
-    remember(`${trainsPath()}/${id}`, null); S.work.set(id, { id, rr: t.hosted && last ? trRR(last) : t.rr, trainNo: "", trainName: "", frequency: "Daily", createdAt: new Date().toISOString(), tables: { [t.id]: { order: Math.max(Date.now(), last ? Math.max(...trs.map(ordT).filter(x => x < 9e14)) + 1 : 0), status: "created", ...(dir ? { dir } : {}) } }, stops: [] });
+    remember(`${trainsPath()}/${id}`, null); S.work.set(id, { id, rr: t.hosted && last ? trRR(last) : t.rr, trainNo: "", trainName: "", frequency: "Daily", createdAt: new Date().toISOString(), tables: { [t.id]: { order: Math.max(Date.now(), last ? Math.max(...trs.map(ordT).filter(x => x < 9e14)) + 1 : 0), status: "created", ...(dir ? { dir } : {}), ...(half != null ? { half } : {}) } }, stops: [] });
     edit(id); renderEntry(); renderTrainList(); setTimeout(() => $("grid")?.querySelector(`th input[data-k="no"][data-train="${id}"]`)?.focus(), 0);
   };
-  $("btnAddCol").onclick = () => addCol(mid ? "up" : "");
+  $("btnAddCol").onclick = () => addCol(mid ? "up" : "", halves ? 0 : null);
   if ($("btnAddDown")) { $("btnAddDown").onclick = () => addCol("down"); $("btnAddUp").onclick = () => addCol("up"); }
   const insRow = $("insRow");
   if (insRow) {
@@ -3748,8 +3807,11 @@ function renderGrid(el, t) {
       else if (isMls && e.key !== "ArrowUp") $("addRow")?.focus();
       else if (isCell && e.key === "Enter") {
         // bottom of a train's column: go to the top of the next train's column
-        const ids = trs.map(x => x.id); const nextId = ids[ids.indexOf(inp.dataset.train) + 1];
-        if (nextId) g.querySelector(`tbody input.cell[data-train="${nextId}"]`)?.focus(); else $("btnAddCol")?.focus();
+        // (in a table in halves: the next one in this half, then the first one of the half below)
+        const bx = inp.closest("table"), ids = [...bx.querySelectorAll('th.tr input[data-k="no"]')].map(x => x.dataset.train), nextId = ids[ids.indexOf(inp.dataset.train) + 1];
+        const below = bx.closest(".gridwrap").nextElementSibling;
+        const to = nextId ? bx.querySelector(`tbody input.cell[data-train="${nextId}"]`) : below?.classList.contains("gridwrap") ? below.querySelector("tbody input.cell") : null;
+        (to || bx.querySelector("th.addth button"))?.focus();
       }
     }
   });
@@ -3787,8 +3849,8 @@ function renderGrid(el, t) {
     if (db) { const w = edit(db.dataset.dir); const cur = trainDir(w, tStops(w), curTable()?.rows || []); w.tables[S.tableId].dir = cur > 0 ? "up" : "down"; renderEntry(); return; }
     const mv = e.target.closest("button[data-move]");
     if (mv) {
-      const i = trs.findIndex(x => x.id === mv.dataset.train), j = i + +mv.dataset.move; if (j < 0 || j >= trs.length) return;
-      const a = edit(trs[i].id), b = edit(trs[j].id); let oa = ordT(a), ob = ordT(b); if (oa === ob) ob += +mv.dataset.move;
+      const l = halves ? halfOf(+mv.closest(".gridwrap").dataset.half) : trs, i = l.findIndex(x => x.id === mv.dataset.train), j = i + +mv.dataset.move; if (j < 0 || j >= l.length) return;
+      const a = edit(l[i].id), b = edit(l[j].id); let oa = ordT(a), ob = ordT(b); if (oa === ob) ob += +mv.dataset.move;
       a.tables[S.tableId].order = ob; b.tables[S.tableId].order = oa; renderEntry(); renderTrainList(); return;
     }
     const adb = e.target.closest("button[data-ad]");
@@ -4656,7 +4718,7 @@ document.addEventListener("click", e => { const a = e.target.closest("[data-pick
 document.addEventListener("change", e => { const c = e.target.closest?.("[data-pickst]"); if (c) carryPick(c.dataset.pickst, new Set([c.value]), c.checked); });
 // Trains › Add several: type a list of numbers; new ones become blank columns, ones already entered elsewhere can be brought in with their stops
 function addSeveralDialog() {
-  const t = curTable(); if (!t) return;
+  const t = curTable(); if (!t) return; S.addHalf = null;
   dialog(`<h2>Add trains</h2>
     <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)&#10;trains sharing a column: 401-67 (connection)   ·   401>67 (through cars)"></textarea></label>
     <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Trains printed together in one column: <b>401-67</b> for a connection, <b>401&gt;67</b> for through cars (any of them can be another railroad's: <b>52-PC 428</b>). A line of dashes (<b>----</b>) ${isMid(t) ? "starts the right-hand side: the trains after it read up." : "starts the table's next half: the trains after it take their times there."} Match each placeholder to the real train once you've entered that railroad.</p>
@@ -4899,6 +4961,8 @@ function addSeveralStep2(items) {
     // stations in the middle: the trains typed after the dashes go on the right, reading up (Dylan, Dec 29)
     if (isMid(curTable()) && [...add, ...dupHere].some(x => x.sec)) for (const x of [...add, ...dupHere]) { for (const id of new Set([idOfItem(x), x.done])) if (id && trainDoc(id)?.tables?.[T]) edit(id).tables[T].dir = x.sec ? "up" : "down"; delete x.sec; }
     const secById = new Map(); if ([...add, ...dupHere].some(x => x.sec)) for (const x of [...add, ...dupHere]) { const id = idOfItem(x) || (x.kind === "here" ? hereOf(x)?.id : null); if (id && x.sec != null) secById.set(id, x.sec); }
+    // a table in halves: a train that comes in with no times goes in the half it was typed for
+    { const anySec = secById.size > 0; for (const x of [...add, ...dupHere]) for (const id of new Set([idOfItem(x), x.done])) { const w = id && isOn(x) && trainDoc(id), h = anySec ? x.sec ?? 0 : S.addHalf; if (h != null && w?.tables?.[T] && !tStops(w).length) edit(id).tables[T].half = h; } S.addHalf = null; }
     if (withStops && useIds.length && hereOnly) { for (const id of useIds) filled += fillFromRows(id, null, secById.get(id)).added; }
     else if (withStops && useIds.length) {
       if (secById.size) {   // a table written in halves ("----"): each half's station rows come from its own trains, in their order (the second half is started if needed)
