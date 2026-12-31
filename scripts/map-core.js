@@ -214,6 +214,58 @@ const MapCore = (() => {
     t.start = t.stops[0].depAbs; t.end = t.stops[t.stops.length - 1].arrAbs;
   }
 
+  // ---------- through runs: one train over several railroads (Dylan, Dec 31) ----------
+  const NY_PENN = "STN-00073";
+  const trainNames = t => new Set([t.name, ...String(t.names || "").split(";")].join("/").replace(/\([^()]*(?:\([^()]*\)[^()]*)*\)|\[[^\]]*\]/g, "").split("/").map(x => x.toLowerCase().replace(/["“”]/g, "").replace(/^\s*the\s+/, "").trim()).filter(Boolean));
+  const mod = (a, n) => ((a % n) + n) % n;
+  const at = (t, sid) => t.stops.findIndex(s => s.sid === sid);
+  // where train a's cars go over to train b: stop i of a, stop j of b. A station one of them doesn't print (SCL trains in Nov 1968
+  // have no Richmond stop) counts as that train's end
+  function carsJoin(a, b, sid) {
+    let i = at(a, sid), j = at(b, sid);
+    if (!sid) { const e = a.stops[a.stops.length - 1].sid; i = a.stops.length - 1; j = at(b, e); }
+    if (i < 0 && j === 0) i = a.stops.length - 1; else if (j < 0 && i === a.stops.length - 1) j = 0;
+    return i < 0 || j < 0 ? null : { i, j, wait: mod(b.stops[j].depAbs - a.stops[i].arrAbs, 1440) };
+  }
+  // the whole run of a train as [{t, a, b, shift}]: train t from its stop a to its stop b, leaving `shift` days after train t0.
+  // From each end it goes on to the train its cars run on in: one with the same name first, or one with no name (Penn Central 63
+  // under the Montreal Limited: only as far as Albany). A train with another name is taken in only when its own run is the shorter of the two
+  // and leaves within 90 minutes (the Silver Star north of Washington), from New York. Everything else is a connecting section.
+  // links(t): [{t, kind, dir, sid}]; pref(t): higher = preferred between equals (running on the day shown)
+  function runPath(t0, links, pref = () => 0, ownOnly = false) {
+    const names = trainNames(t0), segs = [{ t: t0, a: 0, b: t0.stops.length - 1, shift: 0 }], seen = new Set([t0]);
+    const len = g => { let d = 0; for (let k = g.a; k < g.b; k++) d += g.t.legs?.[k]?.len || 0; return d; };
+    const total = () => segs.reduce((s, g) => s + len(g), 0);
+    for (const dir of ["from", "to"]) for (let n = 0; n < 12; n++) {
+      const g = dir === "to" ? segs[segs.length - 1] : segs[0], cur = g.t, c = [];
+      if (g.other && cur.stops[dir === "to" ? g.b : g.a].sid === NY_PENN) break;   // under another name: New York is where its cars came from
+      for (const l of links(cur)) {
+        if (l.kind !== "cars" || l.dir !== dir || seen.has(l.t)) continue;
+        const J = dir === "to" ? carsJoin(cur, l.t, l.sid) : carsJoin(l.t, cur, l.sid); if (!J) continue;
+        if (dir === "to" ? J.i !== cur.stops.length - 1 || J.j >= l.t.stops.length - 1 : J.j !== 0 || J.i < 1) continue;   // the cars leave (or join) it on the way: a section
+        const seg = dir === "to" ? { t: l.t, a: J.j, b: l.t.stops.length - 1 } : { t: l.t, a: 0, b: J.i };
+        const nm = trainNames(l.t), same = [...nm].some(x => names.has(x)), other = nm.size > 0 && !same;
+        if (other) { const k = at(l.t, NY_PENN); if (k > seg.a && k < seg.b) dir === "to" ? seg.b = k : seg.a = k; if (ownOnly || !names.size || J.wait > 90 || len(seg) >= total() || runPath(l.t, links, pref, true).reduce((s, x) => s + len(x), 0) >= total()) continue; }
+        if (J.wait > 240) continue;
+        seg.shift = dir === "to" ? g.shift + Math.ceil((cur.stops[J.i].arrAbs - l.t.stops[J.j].depAbs) / 1440) : g.shift + Math.floor((cur.stops[J.j].depAbs - l.t.stops[J.i].arrAbs) / 1440);
+        seg.other = other; c.push({ seg, same, score: (same ? 8 : other ? 0 : 4) + (String(l.t.no) === String(cur.no) ? 2 : 0) + (pref(l.t) ? 1 : 0) });
+      }
+      c.sort((x, y) => y.score - x.score);
+      if (!c.length || (c.length > 1 && !c[0].same && c[0].score === c[1].score)) break;   // several trains take its cars and none is this one: it ends here
+      seen.add(c[0].seg.t); dir === "to" ? segs.push(c[0].seg) : segs.unshift(c[0].seg);
+    }
+    return segs;
+  }
+  // cars changing trains stay in sight: a train that starts with another's cars stands at its first station from the time they
+  // arrive (`waitFrom`), and one whose cars are picked up on the way stands at its last until that train comes in (`waitTo`); up to 4 hours
+  function setWaits(trips, links) {
+    for (const t of trips) { t.waitFrom = []; t.waitTo = []; }
+    for (const a of trips) for (const l of links(a)) { if (l.kind !== "cars" || l.dir !== "to") continue;
+      const b = l.t, i = at(a, l.sid), j = at(b, l.sid); if (i < 0 || j < 0) continue;
+      if (j === 0) { const w = mod(b.stops[0].depAbs - a.stops[i].arrAbs, 1440); if (w > 0 && w <= 240) b.waitFrom.push({ t: a, w, k: Math.round((a.stops[i].arrAbs + w - b.stops[0].depAbs) / 1440) }); }
+      else if (i === a.stops.length - 1) { const w = mod(b.stops[j].arrAbs - a.end, 1440); if (w > 0 && w <= 240) a.waitTo.push({ t: b, w, k: Math.round((a.end + w - b.stops[j].arrAbs) / 1440) }); } }
+  }
+
   // ---------- service with no train times (Dylan, Dec 30) ----------
   // Tables that list stations only (suburban service) and station lists with a frequency (Long Island Table 1): drawn as lines,
   // no trains. service: [{source, sourceDate, rr, rrName, no, title, pages, inGuide, secs: [[[StationID, miles|null], …], …], freq: {StationID: "½ hr"}}]
@@ -561,9 +613,13 @@ const MapCore = (() => {
   // t: minutes into the selected day (Eastern). runsOn(trip, daysBack) says if the run that left `daysBack` days ago operates.
   // opts.depDay(back): weekday that run left (for stop days); opts.span: metres either side used to smooth the heading
   // opts.backs: which runs to look at (default: today's and those that left up to three days before)
+  // runs to look at: today's back to three days ago; tomorrow's too when its cars can be standing at its first station before midnight
+  const BACKS = trip => trip.waitFrom?.length ? [-1, 0, 1, 2, 3] : [0, 1, 2, 3];
   function positionAt(trip, t, runsOn = () => true, opts = {}) {
-    for (const back of opts.backs || [0, 1, 2, 3]) {
+    for (const back of opts.backs || BACKS(trip)) {
       const tt = t + back * 1440;
+      if (trip.waitFrom?.length && tt < trip.start && runsOn(trip, back)) { const x = trip.waitFrom.find(x => tt >= trip.start - x.w && runsOn(x.t, back + x.k)); if (x) return { ...atStation(trip, 0, back), wait: { from: x.t }, endIdx: trip.stops.length - 1 }; }
+      if (trip.waitTo?.length && tt > trip.end + 0.01 && runsOn(trip, back)) { const x = trip.waitTo.find(x => tt < trip.end + x.w && runsOn(x.t, back - x.k)); if (x) return { ...atStation(trip, trip.stops.length - 1, back), wait: { to: x.t }, endIdx: trip.stops.length - 1 }; }
       if (tt < trip.start - 0.01 || tt > trip.end + 0.01) continue;
       if (!runsOn(trip, back)) continue;
       const dd = opts.depDay ? opts.depDay(back) : null;
@@ -589,7 +645,7 @@ const MapCore = (() => {
   }
   // every run of the train under way at once (Dylan, Dec 23: No. 25 left Chicago again while yesterday's 25 was still past Bismarck)
   function positionsAt(trip, t, runsOn = () => true, opts = {}) {
-    const out = []; for (const b of [0, 1, 2, 3]) { const p = positionAt(trip, t, runsOn, { ...opts, backs: [b] }); if (p) out.push(p); } return out;
+    const out = []; for (const b of BACKS(trip)) { const p = positionAt(trip, t, runsOn, { ...opts, backs: [b] }); if (p) out.push(p); } return out;
   }
   function atStation(trip, idx, back = 0) {
     const s = trip.stops[idx], L = trip.legs[Math.min(idx, trip.legs.length - 1)];
@@ -678,6 +734,6 @@ const MapCore = (() => {
     }
     return { rows, source, trains: groups.size, range: gtfsRange(t), feedVersion: fi?.feed_version || "" };
   }
-  return { serviceTrips, servicePairs, positionsAt, lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
+  return { stopAt: at, runPath, setWaits, carsJoin, trainNames, serviceTrips, servicePairs, positionsAt, lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
 })();
 if (typeof module !== "undefined") module.exports = MapCore;
