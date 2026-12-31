@@ -49,7 +49,9 @@ function embedded(html) {
   if (html[c] !== '"') throw new Error("the page has no built-in timetable (csv)");
   let k = c + 1; while (html[k] !== '"') k += html[k] === "\\" ? 2 : 1;
   const csv = JSON.parse(html.slice(c, k + 1));
-  return { exported, csv };
+  // SERVICE = [[…]].flat(); on one line: station lists without train times (suburban service)
+  const sm = html.match(/^const SERVICE = \[(.*)\]\.flat\(\);$/m); if (!sm) throw new Error("no SERVICE data in " + pagePath);
+  return { exported, csv, service: sm[1] ? JSON.parse(sm[1]) : [] };
 }
 
 // ---- ArcGIS ----
@@ -89,11 +91,11 @@ async function layers() {
 (async () => {
   const t0 = Date.now();
   const html = fs.readFileSync(pagePath, "utf8");
-  const { exported, csv } = embedded(html);
+  const { exported, csv, service } = embedded(html);
   const rows = C.parseCSV(csv);
   // skip when nothing changed since the last run: same layers (last-edit dates), same built-in timetable, same routing code
   const crypto = require("crypto");
-  const codeHash = crypto.createHash("sha1").update(fs.readFileSync(path.join(root, "desk/map-template/core.js"))).update(fs.readFileSync(__filename)).digest("hex").slice(0, 12);
+  const codeHash = crypto.createHash("sha1").update(fs.readFileSync(path.join(root, "desk/map-template/core.js"))).update(fs.readFileSync(__filename)).update(csv).update(JSON.stringify(service)).digest("hex").slice(0, 12);
   if (process.env.PREV_INFO && fs.existsSync(process.env.PREV_INFO) && !process.env.FAKE_GEO && !process.env.FORCE) {
     const prev = JSON.parse(fs.readFileSync(process.env.PREV_INFO, "utf8"));
     const edit = async url => { const j = await getJSON(url + "?f=json"); return String(j.editingInfo?.lastEditDate || j.editingInfo?.dataLastEditDate || ""); };
@@ -130,10 +132,15 @@ async function layers() {
     const seed = [...routes].filter(([k]) => k.startsWith(seedKey + "#")).map(([k, g]) => [k.slice(seedKey.length + 1), C.unpackLeg(g)]);
     const res = C.prepareTrips(trips, stations, getNet, C.lineFactorFor(lines, sf), { seed });
     for (const [k, g] of res.legCache) if (!g.seeded) routes.set(seedKey + "#" + k, C.packLeg({ ...g, pts: simplify(g.pts, ROUTE_TOL) }));
+    // lines with service but no train times are routed the same way (the pieces trains already use come from their routes)
+    const sTrips = C.serviceTrips(service, source, stations);
+    const sRes = C.prepareTrips(sTrips, stations, getNet, C.lineFactorFor(lines, sf), { seed: [...res.legCache] });
+    for (const [k, g] of sRes.legCache) if (!res.legCache.has(k)) { res.legCache.set(k, g); if (!routes.has(seedKey + "#" + k)) routes.set(seedKey + "#" + k, C.packLeg({ ...g, pts: simplify(g.pts, ROUTE_TOL) })); }
+    for (const t of sRes.trips) if (t.legs[0].straight) console.log(`  no route: ${t.rr} ${t.stops[0].name} - ${t.stops[1].name}: ${t.legs[0].why}`);
     const gaps = res.legs.filter(g => g.straight).length;
     // the light version's file for this guide: its rows, the stations they use and its routes (thinned more)
     const gRows = rows.filter(r => r.source === source);
-    const sids = new Set(); for (const r of gRows) { sids.add(r.station_id); for (const v of String(r.via || "").split(/[;,]/)) if (v.trim()) sids.add(v.trim()); if (r.bus_connections) try { for (const b of JSON.parse(r.bus_connections)) for (const o of [b, ...(b.via || [])]) if (o.pid) sids.add(o.pid); } catch { } }
+    const sids = new Set(service.filter(e => e.source === source).flatMap(e => e.secs.flat().map(r => r[0]))); for (const r of gRows) { sids.add(r.station_id); for (const v of String(r.via || "").split(/[;,]/)) if (v.trim()) sids.add(v.trim()); if (r.bus_connections) try { for (const b of JSON.parse(r.bus_connections)) for (const o of [b, ...(b.via || [])]) if (o.pid) sids.add(o.pid); } catch { } }
     const gShapes = [], gIx = new Map(), gRoutes = [];
     for (const [k, g] of res.legCache) { const d = C.packLeg({ ...g, pts: simplify(g.pts, LITE_TOL) }); const sk = d.d.join(","); let i = gIx.get(sk); if (i == null) { i = gShapes.length; gShapes.push(d.d); gIx.set(sk, i); } const { d: _d, ...rest } = d; gRoutes.push([seedKey + "#" + k, { ...rest, g: i }]); }
     const gFile = slug(source) + ".json";

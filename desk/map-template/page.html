@@ -166,6 +166,7 @@
         </select>
         <label class="chk"><input type="checkbox" id="showTrainLabels" checked> Train number labels</label>
         <label class="chk" title="Mixed trains carried passengers on freight trains: their times were approximate and stops could be long. Drawn as hollow circles; stops at stations not in the stations layer are skipped."><input type="checkbox" id="showMixed"> Mixed trains (times approximate)</label>
+        <label class="chk" title="Suburban service the timetable lists by station only, with no train times: dashed lines, no moving trains"><input type="checkbox" id="showService" checked> Commuter lines without train times (dashed)</label>
         <label class="chk"><input type="checkbox" id="showAllStations"> Stations where trains stop (small dots)</label>
         <label class="chk"><input type="checkbox" id="showUnserved"> Lines without passenger service at this date</label>
         <label class="chk"><input type="checkbox" id="onlyWatchedLines"> Only lines of the railroads being shown</label>
@@ -220,6 +221,8 @@
 <script>
 // Snapshot of the Timetable Desk export (replace by loading a newer CSV in the panel)
 const EMBEDDED = { exported: "/*EXPORTED*/", csv: /*CSV*/, railroads: (() => { try { return /*RAILROADS*/; } catch { return []; } })() };
+// service with no train times (suburban tables that list stations only, Long Island Table 1): drawn as dashed lines
+const SERVICE = [/*SERVICE*/].flat();
 </script>
 <script>
 const LINES_URL = "https://services8.arcgis.com/rd2DawKbk2tfv3gN/arcgis/rest/services/Historic_Passenger_Lines/FeatureServer/0";
@@ -245,12 +248,13 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   const map = new EsriMap({ basemap: "gray-vector" });
   const linesLayer = new GraphicsLayer({ title: "Rail lines" });
   const routeLayer = new GraphicsLayer({ title: "Routes" });
+  const serviceLayer = new GraphicsLayer({ title: "Commuter lines without train times" });
   const gapLayer = new GraphicsLayer({ title: "Straight-line gaps" });
   const selLayer = new GraphicsLayer({ title: "Selected train's run and connections" });
   const trainsLayer = new GraphicsLayer({ title: "Trains" });
   const labelsLayer = new GraphicsLayer({ title: "Train labels" });
-  let dotsLayer = null, terminiLayer = null, otherLayer = null;
-  map.addMany([linesLayer, routeLayer, gapLayer, selLayer]);
+  let dotsLayer = null, terminiLayer = null, otherLayer = null, serviceDots = null;
+  map.addMany([linesLayer, serviceLayer, routeLayer, gapLayer, selLayer]);
   map.addMany([trainsLayer, labelsLayer]);
   // popups open by hand (below), so a tap on a train never also opens a station's popup on top of the train's details
   const view = new MapView({ container: "viewDiv", map, center: [-77, 41.5], zoom: 6, constraints: { snapToZoom: false }, popupEnabled: false });
@@ -258,7 +262,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   const setBasemap = id => { map.basemap = id; map.basemap.load().catch(() => { if (id !== "osm") { $("basemap").value = "osm"; setBasemap("osm"); } }); };
   $("basemap").onchange = e => setBasemap(e.target.value);
 
-  const S = { lines: [], lineFields: [], stations: new Map(), allTrips: [], trips: [], net: null, colors: new Map(), graphics: new Map(), t: 480, playing: false, selected: null, rrOff: new Set(), source: "", day: "1", rows: [], exported: EMBEDDED.exported };
+  const S = { service: [], lines: [], lineFields: [], stations: new Map(), allTrips: [], trips: [], net: null, colors: new Map(), graphics: new Map(), t: 480, playing: false, selected: null, rrOff: new Set(), source: "", day: "1", rows: [], exported: EMBEDDED.exported };
 
   window.__mapHook = () => S;   // for tests
   const status = (html, kind = "ok", append = false) => { const d = `<div class="msg ${kind}">${html}</div>`; $("status").innerHTML = append ? $("status").innerHTML + d : d; };
@@ -413,13 +417,17 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     const seed = modern ? null : [...S.routeSeed].filter(([k]) => k.startsWith(seedKey + "#")).map(([k, g]) => [k.slice(seedKey.length + 1), g]);
     const res = C.prepareTrips(srcTrips, S.stations, S.getNet, lineFactor, { legs: modern ? S.modernLegs : null, seed });
     if (!modern) saveRoutes(new Map([...res.legCache].map(([k, g]) => [seedKey + "#" + k, g])));
+    // lines with service but no train times, routed like trains
+    const svc = modern ? [] : C.serviceTrips(SERVICE, S.source, S.stations);
+    const have = [...res.legCache]; S.service = [];
+    if (svc.length) { const sr = C.prepareTrips(svc, S.stations, S.getNet, lineFactor, { seed: have.concat(seed || []) }); S.service = sr.trips.filter(t => !t.legs[0].straight); const f = S.freshLegs; saveRoutes(new Map([...sr.legCache].map(([k, g]) => [seedKey + "#" + k, g]))); S.freshLegs = (f || 0) + (S.freshLegs || 0); }
     S.routeMs = performance.now() - routeT0;
     S.trips = res.trips; S.res = res;
     S.linkCache = new Map(); S.byId = new Map(); S.byNo = new Map(); for (const t of S.trips) { const k = `${t.rr} ${t.no}`; if (!S.byNo.has(k)) S.byNo.set(k, []); S.byNo.get(k).push(t); } for (const t of S.trips) for (const id of new Set([t.id, t.base])) { if (!S.byId.has(id)) S.byId.set(id, []); S.byId.get(id).push(t); }
     // railroad colors
     // each railroad's own colour from the Timetable Desk's railroad list; a railroad without one gets the next spare colour
     S.colors.clear(); let pi = 0;
-    [...new Set(S.trips.map(t => t.rr))].sort().forEach(r => { const own = S.trips.find(t => t.rr === r && t.color)?.color || (EMBEDDED.railroads || []).find(x => x.abbrev === r && x.color)?.color; S.colors.set(r, own || PALETTE[pi++ % PALETTE.length]); });
+    [...new Set([...S.trips, ...S.service].map(t => t.rr))].sort().forEach(r => { const own = S.trips.find(t => t.rr === r && t.color)?.color || (EMBEDDED.railroads || []).find(x => x.abbrev === r && x.color)?.color; S.colors.set(r, own || PALETTE[pi++ % PALETTE.length]); });
     // sections of one train (e.g. 363's Ocean City and Cape May parts): the first one leads and is the only symbol drawn on the shared part
     S.families = new Map(); for (const t of S.trips) if (t.section) { if (!S.families.has(t.base)) S.families.set(t.base, []); S.families.get(t.base).push(t); }
     for (const fam of S.families.values()) { fam.sort((a, b) => a.section.localeCompare(b.section)); fam.forEach((t, i) => { t.lead = i === 0; t.family = fam; }); }
@@ -452,7 +460,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   function servingRR(ln) {
     const sv = lineServed(ln, S.servedField); if (!sv) return null;
     // only railroads with trains on this map: a line served by a railroad you haven't entered yet stays grey
-    const cands = [...S.colors.keys()].map(ab => { const e = (EMBEDDED.railroads || []).find(r => r.abbrev === ab); return { abbrev: ab, name: S.trips.find(t => t.rr === ab)?.rrName || e?.name || "", other: e?.other || "", color: S.colors.get(ab) }; });
+    const cands = [...S.colors.keys()].map(ab => { const e = (EMBEDDED.railroads || []).find(r => r.abbrev === ab); return { abbrev: ab, name: [...S.trips, ...S.service].find(t => t.rr === ab)?.rrName || e?.name || "", other: e?.other || "", color: S.colors.get(ab) }; });
     for (const r of cands) { const names = [r.name, ...String(r.other || "").split(/[\n;]+/)].map(x => x.trim()).filter(Boolean); if (names.some(n => C.servedBy(sv, n, r.abbrev))) return r; }
     return null;
   }
@@ -460,7 +468,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   function watchedLines() {
     const set = new Set();
     for (const t of S.trips) if (!S.rrOff.has(t.rr)) for (const L of t.legs) for (const li of L.used || []) set.add(li);
-    const shown = [...new Set(S.trips.filter(t => !S.rrOff.has(t.rr)).map(t => [t.rrName, t.rr]).map(JSON.stringify))].map(JSON.parse);
+    const shown = [...new Set([...S.trips, ...S.service].filter(t => !S.rrOff.has(t.rr)).map(t => [t.rrName, t.rr]).map(JSON.stringify))].map(JSON.parse);
     S.lines.forEach((ln, li) => { const sv = lineServed(ln, S.servedField); if (sv && shown.some(([n, r]) => C.servedBy(sv, n, r))) set.add(li); });
     return set;
   }
@@ -482,13 +490,34 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     drawRoutes();
   }
   function drawRoutes() {
-    routeLayer.removeAll();
+    routeLayer.removeAll(); drawService();
     if (!$("showRoutes").checked) return;
     const seen = new Set();
     for (const t of S.trips.filter(t => !S.rrOff.has(t.rr) && (!isMixed(t) || $("showMixed").checked))) for (const L of t.legs) {   // every train in the source, whatever day is chosen
       if (L.straight) continue; const k = t.rr + L.fromName + L.toName; if (seen.has(k)) continue; seen.add(k);
       const c = hexRGB(S.colors.get(t.rr)); routeLayer.add(new Graphic({ geometry: new Polyline({ paths: [L.pts], spatialReference: WM }), symbol: { type: "simple-line", color: [...c, 0.55], width: 3.2 } }));
     }
+  }
+  // commuter lines without train times: dashed, in the railroad's colour, with their stations when zoomed in
+  function drawService() {
+    serviceLayer.removeAll(); if (serviceDots) { map.remove(serviceDots); serviceDots = null; }
+    if (!$("showService").checked) return;
+    const about = e => `${e.no ? "Table " + e.no : "Suburban service"}${e.title ? ": " + e.title : ""}`;
+    const list = S.service.filter(t => !S.rrOff.has(t.rr)), by = new Map(), dots = new Map(), seen = new Set();
+    // one graphic per table; track two tables of a railroad share is drawn once
+    for (const t of list) { const k = t.rr + "|" + [t.stops[0].sid, t.stops[1].sid].sort().join("|");
+      for (const s of t.stops) { if (!dots.has(s.sid)) dots.set(s.sid, new Map()); dots.get(s.sid).set(`${t.rr} ${about(t.entry)}`, t.entry); }
+      if (seen.has(k)) continue; seen.add(k); if (!by.has(t.entry)) by.set(t.entry, []); by.get(t.entry).push(t.legs[0].pts); }
+    serviceLayer.addMany([...by].map(([e, paths]) => new Graphic({ geometry: new Polyline({ paths, spatialReference: WM }), symbol: { type: "simple-line", color: [...hexRGB(S.colors.get(e.rr)), 0.9], width: 2.4, style: "short-dash" },
+      attributes: { title: `${e.rrName}`, about: about(e), note: e.freq ? "The Guide prints how often trains ran, not their times." : e.inGuide ? "The Guide lists the stations but prints no train times." : "Trains ran then, but this service isn't printed in the Guide." }, popupTemplate: { title: "{title}", content: "<p>{about}</p><p>{note}</p>" } })));
+    let i = 0;
+    serviceDots = new FeatureLayer({ title: "Commuter stations", objectIdField: "oid", geometryType: "point", spatialReference: { wkid: 4326 }, minScale: END_LABEL_SCALE,
+      fields: [{ name: "oid", type: "oid" }, { name: "label", type: "string" }, { name: "tables", type: "string" }],
+      source: [...dots].filter(([sid]) => S.stations.get(sid)).map(([sid, m]) => { const st = S.stations.get(sid); return new Graphic({ geometry: new Point({ longitude: st.lon, latitude: st.lat }), attributes: { oid: ++i, label: st.name, tables: [...m].map(([k, e]) => k + (e.freq?.[sid] && /hr/.test(e.freq[sid]) ? ` (a train every ${e.freq[sid]})` : "")).join("; ") } }); }),
+      renderer: { type: "simple", symbol: { type: "simple-marker", size: 5, color: "white", outline: { color: [90, 100, 110], width: 1.1 } } },
+      labelingInfo: [{ labelExpressionInfo: { expression: "$feature.label" }, labelPlacement: "above-right", minScale: STOP_LABEL_SCALE / 2, symbol: { type: "text", color: [60, 70, 80], haloColor: "white", haloSize: 1.2, font: { size: 9.5 } } }],
+      popupTemplate: { title: "{label}", content: "Commuter service, no train times: {tables}" } });
+    map.add(serviceDots, 3);
   }
   const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
   function drawGaps() {
@@ -526,14 +555,14 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
       renderer: { type: "simple", symbol: { type: "simple-marker", size: 8, color: "white", outline: { color: [30, 40, 50], width: 1.8 } } },
       labelingInfo: [{ labelExpressionInfo: { expression: "$feature.label" }, labelPlacement: "above-right", minScale: END_LABEL_SCALE, symbol: { type: "text", color: [30, 40, 50], haloColor: "white", haloSize: 1.5, font: { size: 10.5, weight: "bold" } } }],
       popupTemplate: { title: "{label}", content: "Trains starting or ending here: {trains}" } });
-    map.add(dotsLayer, 3); map.add(terminiLayer, 4);
+    map.add(dotsLayer, 4); map.add(terminiLayer, 5);
     if (S.rrOff.size && !onlyW) {
       const other = new Map(); for (const t of S.trips) if (S.rrOff.has(t.rr)) for (const s of [t.stops[0], t.stops[t.stops.length - 1]]) if (!stops.has(s.sid) && S.stations.get(s.sid)) { if (!other.has(s.sid)) other.set(s.sid, new Set()); other.get(s.sid).add(t.id); }
       otherLayer = new FeatureLayer({ title: "Other railroads' terminals", objectIdField: "oid", geometryType: "point", spatialReference: { wkid: 4326 }, fields,
         source: [...other].map(([sid, set]) => g(S.stations.get(sid), { trains: [...set].join(", ") })),
         renderer: { type: "simple", symbol: { type: "simple-marker", size: 4, color: [150, 155, 160, 0.35], outline: { color: [255, 255, 255, 0.3], width: 0.4 } } },
         popupTemplate: { title: "{label}", content: "Trains of hidden railroads starting or ending here: {trains}" } });
-      map.add(otherLayer, 3);
+      map.add(otherLayer, 4);
     }
   }
 
@@ -623,7 +652,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
 
   function renderRRChecks() {
     const rrs = [...S.colors.keys()];
-    const names = new Map(S.trips.map(t => [t.rr, t.rrName]));
+    const names = new Map([...S.service, ...S.trips].map(t => [t.rr, t.rrName]));
     $("rrChecks").innerHTML = rrs.map(r => `<label class="chk"><input type="checkbox" data-rr="${esc(r)}" ${S.rrOff.has(r) ? "" : "checked"}><span class="sw" style="background:${S.colors.get(r)}"></span><button type="button" class="rrname" data-only="${esc(r)}" title="Show only ${esc(r)} (click again to show every railroad)">${esc(r)} <span class="hint" style="margin:0">${esc(names.get(r) || "")}</span></button></label>`).join("");
     const after = () => { renderRRChecks(); renderList(); drawLines(); drawStations(); render(); };
     const off = rrs.filter(r => S.rrOff.has(r)).length;
@@ -790,7 +819,7 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   $("showAllStations").onchange = e => { if (dotsLayer) dotsLayer.visible = e.target.checked; };
   $("showUnserved").onchange = drawLines; $("onlyWatchedLines").onchange = () => { drawLines(); drawStations(); };
   $("lineFilter").onchange = e => { S.lineFilter = e.target.value; renderList(); drawLines(); render(); };
-  $("showRoutes").onchange = drawRoutes;
+  $("showRoutes").onchange = drawRoutes; $("showService").onchange = drawService;
   $("trainSearch").oninput = renderList;
   $("onlyRunning").onchange = renderList; $("onlyInView").onchange = renderList;
   reactiveUtils.watch(() => view.stationary, st => { if (st && $("onlyInView").checked) renderList(); if (st && LITE && !S.playing) render(); });
@@ -906,6 +935,8 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
       if (a && b && hav(a, b) >= 200) { const cell = p => Math.round(p.lat / 1.5) + "," + Math.round(p.lon / 1.5); o.corr.add([cell(a), cell(b)].sort().join("|")); }
       by.set(t.rr, o);
     }
+    // commuter lines without train times count too: PATH has nothing else
+    for (const t of S.service) { const o = by.get(t.rr) || { rr: t.rr, name: (e => e?.common || e?.name)((EMBEDDED.railroads || []).find(x => x.abbrev === t.rr)) || t.rrName, n: 0, corr: new Set(), mixedOnly: false }; (o.lines ||= new Set()).add(t.entry); by.set(t.rr, o); }
     const all = [...by.values()].sort((x, y) => x.name.localeCompare(y.name));
     return { major: all.filter(o => o.corr.size >= 2 && !o.mixedOnly), other: all.filter(o => !(o.corr.size >= 2 && !o.mixedOnly)) };
   }
@@ -959,21 +990,22 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
       return;
     }
     const st = rrStats(), runs = namedRuns();
-    const rrBtn = o => `<button class="pick" data-rr="${esc(o.rr)}"><span class="sw" style="background:${S.colors.get(o.rr)}"></span><span>${esc(o.name)}</span><span class="n">${o.n} train${o.n > 1 ? "s" : ""}</span></button>`;
+    const rrBtn = o => `<button class="pick" data-rr="${esc(o.rr)}"><span class="sw" style="background:${S.colors.get(o.rr)}"></span><span>${esc(o.name)}</span><span class="n">${[o.n ? `${o.n} train${o.n > 1 ? "s" : ""}` : "", o.lines ? "commuter lines" : ""].filter(Boolean).join(" + ")}</span></button>`;
+    const svcNote = S.service.length ? `<small style="color:#e8f3ec">and the commuter lines</small>` : "";
     B.innerHTML = `<button class="linkish back" id="stGuides">‹ Back to the list</button><h1>${esc(S.source)}</h1>
       <h2>Find a named train</h2><input type="search" id="stSearch" placeholder="Empire Builder, Southern Crescent…" autocomplete="off"><div id="stRuns"></div>
       <h2>Or show a railroad</h2>
-      <button class="pick main" id="stNear"><span>Major railroads near me</span></button>
-      <button class="pick main" id="stMajors"><span>All major railroads</span><span class="n">${st.major.length}</span></button>
+      <button class="pick main" id="stNear"><span>Major railroads near me${svcNote}</span></button>
+      <button class="pick main" id="stMajors"><span>All major railroads${svcNote}</span><span class="n">${st.major.length}</span></button>
       ${st.major.map(rrBtn).join("")}
       <details><summary>More railroads (${st.other.length}): one-line, commuter and mixed-train roads</summary>${st.other.map(rrBtn).join("")}
         <button class="pick" id="stEvery"><span>Every railroad</span><span class="n">${S.colors.size}</span></button></details>`;
     $("stGuides").onclick = () => openStart("guide");
-    const majors = new Set(st.major.map(o => o.rr));
+    const majors = new Set([...st.major.map(o => o.rr), ...S.service.map(t => t.rr)]);
     $("stMajors").onclick = () => { $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(majors); closeStart(); render(); fitTrips(S.trips.filter(t => majors.has(t.rr))); };
     $("stNear").onclick = async () => { $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(majors); closeStart(); render(); if (!(await goToMe(1500000))) fitTrips(S.trips.filter(t => majors.has(t.rr))); };
     $("stEvery").onclick = () => { $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(new Set(S.colors.keys())); closeStart(); render(); fitTrips(S.trips); };
-    B.querySelectorAll("[data-rr]").forEach(b => b.onclick = () => { const r = b.dataset.rr; $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(new Set([r])); closeStart(); render(); fitTrips(S.trips.filter(t => t.rr === r)); });
+    B.querySelectorAll("[data-rr]").forEach(b => b.onclick = () => { const r = b.dataset.rr; $("onlySel").checked = false; S.selected = null; drawSelected(); showRRs(new Set([r])); closeStart(); render(); fitTrips([...S.trips, ...S.service].filter(t => t.rr === r)); });
     const showRuns = () => {
       const q = $("stSearch").value.trim().toLowerCase();
       const hits = q ? runs.filter(r => q.split(/\s+/).every(w => r.hay.includes(w))) : [];
