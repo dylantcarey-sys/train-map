@@ -175,6 +175,8 @@ table.grid th.tr .tn { display: block; font-size: 11px; font-weight: 500; text-t
 table.grid td.st { position: sticky; left: 0; background: var(--sheet); min-width: 200px; max-width: 270px; z-index: 1; font-size: 13px; }
 table.grid th.stth { position: sticky; left: 0; z-index: 2; }
 table.grid td.cellwrap { text-align: center; padding: 1px; }
+table.grid td.cellwrap:has(.buscell) { position: relative; }
+table.grid td.cellwrap input[value=""] ~ .buscell { position: absolute; inset: 0; margin: auto; height: 1.5em; width: fit-content; }
 .buscell { display: block; margin: 0 auto; border: 0; background: none; padding: 0 2px; font-size: 11px; font-style: italic; color: var(--muted); cursor: pointer; white-space: nowrap; }
 table.grid td.cellwrap input { font-family: var(--font-mono); text-align: center; width: 118px; font-size: 12.5px; }
 table.grid td.mls input { width: 50px; font-size: 12.5px; font-family: var(--font-mono); text-align: right; border-color: var(--rule); }
@@ -1908,21 +1910,41 @@ function otherTablesLine(tr) {
 // dep is when the bus leaves (the train's station for "to", the other place for "from") and arr when it gets there. rid: the row where
 // the train's column prints the bus's time. Not trains or stops: the map export carries them in bus_connections.
 const busPlace = b => b.placeId ? (b.place ? `${S.stById.get(b.placeId)?.town || stName(b.placeId)} (${b.place})` : stName(b.placeId)) : b.place || "?";
-const busLeg = b => { const a = stName(b.stationId), p = busPlace(b), f = v => v ? " " + Core.fmt12(v) : ""; return b.dir === "to" ? `${a}${f(b.dep)} to ${p}${f(b.arr)}` : `${p}${f(b.dep)} to ${a}${f(b.arr)}`; };
-const busText = b => `Bus ${busLeg(b)}${b.days ? ` · ${b.days}` : ""}${b.by ? ` · ${b.by}` : ""}`;
-const busAt = (tr, T, rid) => rid && !tr.copyOf ? (tr.buses || []).filter(b => b.tableId === T && b.rid === rid) : [];   // printed in this cell
-const busCell = b => `${Core.fmt12(b.dir === "to" ? b.arr || b.dep : b.dep || b.arr)}${b.mark ? " " + b.mark : ""}`;
+// where the bus goes, in its travel order: [{id, place, xy, t, rid, end}]. via: its stops on the way [{place, placeId, xy, t, rid}];
+// xy [lon, lat]: the approximate middle of a town that isn't in the station layer (for the map's dotted line)
+const busPts = b => { const at = { id: b.stationId, place: stName(b.stationId), t: b.dir === "to" ? b.dep : b.arr, rid: b.atRid }, end = { id: b.placeId, place: busPlace(b), xy: b.xy, t: b.dir === "to" ? b.arr : b.dep, rid: b.rid, end: true };
+  const via = (b.via || []).map(v => ({ id: v.placeId, place: v.place || stName(v.placeId), xy: v.xy, t: v.t, rid: v.rid })); return b.dir === "from" ? [end, ...via, at] : [at, ...via, end]; };
+const busLeg = b => { const l = busPts(b), a = l[0], z = l[l.length - 1], f = v => v ? " " + Core.fmt12(v) : ""; return b.dir === "both" ? `between ${a.place} and ${z.place}` : `${a.place}${f(a.t)} to ${z.place}${f(z.t)}`; };
+const busVia = b => (b.via || []).map(v => `${v.place || stName(v.placeId)}${v.t ? " " + Core.fmt12(v.t) : ""}`).join(", ");
+const busText = b => `Bus ${b.no ? b.no + " " : ""}${busLeg(b)}${b.dep || b.arr ? "" : " · no times printed"}${b.days ? ` · ${b.days}` : ""}${b.by ? ` · ${b.by}` : ""}`;
+const busAt = (tr, T, rid) => rid && !tr.copyOf ? (tr.buses || []).filter(b => b.tableId === T).flatMap(b => busPts(b).filter(p => p.rid === rid && p.t).map(p => ({ b, t: p.t, mark: p.end ? b.mark : "" }))) : [];   // printed in this cell
+const busCell = x => `${Core.fmt12(x.t)}${x.mark ? " " + x.mark : ""}`;
+// the rows of table T that print this bus's times in the train's column: in the half (panel) where the train runs; at the train's
+// own station, a second row it has no time on (Danbury's leaving row)
+function busRids(n, T, tr) {
+  const rows = tableById(T)?.rows || [], pan = []; let k = 0; rows.forEach((r, i) => { if (r.divider && r.panel && i) k++; pan[i] = k; });
+  const own = new Set((tr.stops || []).filter(s => s.tableId === T).map(s => s.rid)), mine = new Set(rows.map((r, i) => own.has(r.rid) ? pan[i] : -1).filter(x => x >= 0));
+  const find = id => id ? rows.filter((r, i) => !r.divider && r.stationId === id && mine.has(pan[i])) : [];
+  const set = (o, key, r) => { if (r) o[key] = r.rid; else delete o[key]; };
+  set(n, "rid", find(n.placeId)[0]); for (const v of n.via || []) set(v, "rid", find(v.placeId)[0]);
+  const at = find(n.stationId); set(n, "atRid", at.length > 1 && (n.rid || (n.via || []).some(v => v.rid)) ? at.find(r => !own.has(r.rid)) : null);
+}
+// every bus on a table, under it: one line per bus, with the trains it connects with
+function busListHTML(t, trs) {
+  const by = new Map(); for (const tr of trs) if (!tr.copyOf) for (const b of tr.buses || []) if (b.tableId === t.id) { const k = JSON.stringify([busText(b), busVia(b), b.note || ""]); if (!by.has(k)) by.set(k, { b, trs: [] }); by.get(k).trs.push(tr); }
+  return by.size ? `<div class="small"><b>Bus connections</b><ul style="margin:2px 0 0;padding-left:1.3em">${[...by.values()].map(({ b, trs }) => `<li>${esc(trs.map(x => `${trRR(x)} ${x.trainNo || "(no number)"}`).join(", "))}: ${esc(busText(b))}${b.via?.length ? ` <span class="muted">via ${esc(busVia(b))}</span>` : ""}${b.note ? ` <span class="muted">· ${esc(b.note)}</span>` : ""}</li>`).join("")}</ul></div>` : "";
+}
 function busBlock(tr) {
   return `<div class="links"><div class="links-h label-cap">Bus connections</div>
-    ${(tr.buses || []).map((b, i) => `<div class="link-row link-saved"><b>Bus</b> <span class="small">${esc(busLeg(b))}${b.days ? " · " + esc(b.days) : ""}${b.by ? " · " + esc(b.by) : ""}${b.note ? ` <span class="muted">${esc(b.note)}</span>` : ""}${b.unconf ? ` <span class="muted">(copied from another guide, not checked)</span>` : ""}</span><span class="grow"></span><button class="ghost small-btn" data-busedit="${i}">✎ Edit</button><button class="ghost danger" data-busdel="${i}" aria-label="Remove this bus">✕</button></div>`).join("") || `<div class="small muted">None</div>`}
+    ${(tr.buses || []).map((b, i) => `<div class="link-row link-saved"><b>Bus</b> <span class="small">${esc(busText(b).slice(4))}${b.via?.length ? ` <span class="muted">via ${esc(busVia(b))}</span>` : ""}${b.note ? ` <span class="muted">${esc(b.note)}</span>` : ""}${b.unconf ? ` <span class="muted">(copied from another guide, not checked)</span>` : ""}</span><span class="grow"></span><button class="ghost small-btn" data-busedit="${i}">✎ Edit</button><button class="ghost danger" data-busdel="${i}" aria-label="Remove this bus">✕</button></div>`).join("") || `<div class="small muted">None</div>`}
     <button class="small-btn" id="btnAddBus">＋ Add a bus</button></div>`;
 }
-const BUS_DAYS = ["Monday through Friday", "Daily except Sunday", "Daily except Saturday", "Saturday only", "Sunday only", "Saturday and Sunday only"];
+const BUS_DAYS = ["Monday through Friday", "Daily except Sunday", "Daily except Saturday", "Friday only", "Saturday only", "Sunday only", "Monday only", "Saturday and Sunday only"];
 function busDialog(id, i) {
   const tr = trainDoc(id), b = structuredClone(tr.buses?.[i] || { dir: "to", mark: "" }), run = [...new Map(trainRun(tr).map(s => [s.stationId, s])).values()]; let pid = b.placeId || "";
   if (b.stationId && !run.some(s => s.stationId === b.stationId)) run.push({ stationId: b.stationId });
   dialog(`<h2>${tr.buses?.[i] ? "Bus connection" : "Add a bus connection"}</h2><p class="small muted">A bus the timetable lists as a connection with ${esc(trLabel(tr))}. It isn't a stop of the train.</p><div class="fields">
-    <label class="f" style="grid-column:1/-1"><span>Direction</span><select id="bDir"><option value="to" ${b.dir !== "from" ? "selected" : ""}>From the train to another place</option><option value="from" ${b.dir === "from" ? "selected" : ""}>From another place to the train</option></select></label>
+    <label class="f" style="grid-column:1/-1"><span>Direction</span><select id="bDir"><option value="to" ${b.dir !== "from" ? "selected" : ""}>From the train to another place</option><option value="from" ${b.dir === "from" ? "selected" : ""}>From another place to the train</option><option value="both" ${b.dir === "both" ? "selected" : ""}>Both ways, no times printed</option></select></label>
     <label class="f"><span>Meets the train at</span><select id="bSt"><option value="">— pick a station —</option>${run.map(s => `<option value="${esc(s.stationId)}" ${s.stationId === b.stationId ? "selected" : ""}>${esc(stLabel(s.stationId))}</option>`).join("")}</select></label>
     <label class="f"><span>Other place</span><input id="bPlace" value="${esc(pid ? stLabel(pid) : b.place || "")}" placeholder="Station, or type a town" autocomplete="off"></label>
     <label class="f"><span>Bus leaves</span><input id="bDep" value="${esc(b.dep ? Core.fmt12(b.dep) : "")}" placeholder="e.g. 10:15 am" autocomplete="off"></label>
@@ -1931,18 +1953,25 @@ function busDialog(id, i) {
     <label class="f"><span>Bus company</span><input id="bBy" value="${esc(b.by || "")}" autocomplete="off"></label>
     <label class="f"><span>Bus stop or address (optional)</span><input id="bAddr" value="${esc(pid ? b.place || "" : "")}" autocomplete="off"></label>
     <label class="f"><span>Sign (optional)</span><input id="bMark" value="${esc(b.mark || "")}" placeholder="e.g. q" autocomplete="off"></label>
+    <label class="f"><span>Bus number (optional)</span><input id="bNo" value="${esc(b.no || "")}" placeholder="e.g. 0553" autocomplete="off"></label>
+    <label class="f" style="grid-column:1/-1"><span>Stops on the way, in order, one per line (optional)</span><textarea id="bVia" rows="${Math.min(8, Math.max(2, (b.via || []).length))}" placeholder="New Milford 10:29 am">${esc((b.via || []).map(v => `${v.place || stName(v.placeId)}${v.t ? " " + Core.fmt12(v.t) : ""}`).join("\n"))}</textarea></label>
     <label class="f" style="grid-column:1/-1"><span>Note</span><input id="bNote" value="${esc(b.note || "")}" autocomplete="off"></label>
-    <label class="row small" style="grid-column:1/-1;gap:6px"><input type="checkbox" id="bCell" ${b.rid || !tr.buses?.[i] ? "checked" : ""}> The bus's time is printed in this train's column, on the other place's row</label></div>`, "Save", () => {
+    <label class="row small" style="grid-column:1/-1;gap:6px"><input type="checkbox" id="bCell" ${b.rid || (b.via || []).some(v => v.rid) || !tr.buses?.[i] ? "checked" : ""}> The bus's times are printed in the table, on these stations' rows</label></div>`, "Save", () => {
     const n = { dir: $("bDir").value, stationId: $("bSt").value, dep: "", arr: "" }, typed = $("bPlace").value.trim();
     if (!n.stationId) return "Pick the station where the bus meets the train."; if (!typed) return "Say where the bus goes.";
     for (const [k, el] of [["dep", "bDep"], ["arr", "bArr"]]) { const v = $(el).value.trim(); if (!v) continue; const x = Core.parseTime(v); if (!x) return `“${v}” isn't a time. Type it like 10:15 am.`; if (Core.ambiguousTime(v)) return `Is ${v} a.m. or p.m.? Type it like ${v} am.`; n[k] = x; }
-    if (!n.dep && !n.arr) return "Give at least one of the bus's times.";
-    if (pid && typed === stLabel(pid)) { n.placeId = pid; if ($("bAddr").value.trim()) n.place = $("bAddr").value.trim(); } else n.place = typed;
-    for (const [k, el] of [["days", "bDays"], ["by", "bBy"], ["mark", "bMark"], ["note", "bNote"]]) if ($(el).value.trim()) n[k] = $(el).value.trim();
+    if (n.dir !== "both" && !n.dep && !n.arr) return "Give at least one of the bus's times, or pick “Both ways, no times printed”.";
+    const via = [], names = new Map([...(tableById(S.tableId)?.rows || []), ...Object.keys(tr.tables || {}).flatMap(k => tableById(k)?.rows || [])].filter(r => r.stationId).map(r => [stName(r.stationId).toLowerCase(), r.stationId]));
+    for (const line of $("bVia").value.split("\n").map(x => x.trim()).filter(Boolean)) { const m = line.match(/^(.*?)[\s,]+(\d{1,2}:?\d{2}\s*(?:[ap]\.?\s*m?\.?)?|noon|midnight)$/i), nm = m ? m[1] : line, v = { place: nm };
+      if (m) { const x = Core.parseTime(m[2]); if (!x || Core.ambiguousTime(m[2])) return `“${line}”: type the time like 10:29 am.`; v.t = x; }
+      const old = (b.via || []).find(o => (o.place || stName(o.placeId)) === nm), id = old?.placeId || names.get(nm.toLowerCase()); if (id) { v.placeId = id; if (nm === stName(id)) delete v.place; } if (old?.xy) v.xy = old.xy; via.push(v); }
+    if (via.length) n.via = via;
+    if (pid && typed === stLabel(pid)) { n.placeId = pid; if ($("bAddr").value.trim()) n.place = $("bAddr").value.trim(); } else { n.place = typed; if (b.xy && typed === b.place) n.xy = b.xy; }
+    for (const [k, el] of [["no", "bNo"], ["days", "bDays"], ["by", "bBy"], ["mark", "bMark"], ["note", "bNote"]]) if ($(el).value.trim()) n[k] = $(el).value.trim();
     for (const k of ["dep", "arr"]) if (!n[k]) delete n[k];
-    // the table it's on, and the row it's printed on when the other place has one
-    const keys = [S.tableId, ...Object.keys(tr.tables || {})].filter(k => tr.tables?.[k] && tableById(k)), at = n.placeId && $("bCell").checked ? keys.map(k => [k, (tableById(k).rows || []).find(r => r.stationId === n.placeId)]).find(x => x[1]) : null;
-    n.tableId = at?.[0] || b.tableId || keys[0] || ""; if (at) n.rid = at[1].rid; if (!n.tableId) delete n.tableId;
+    // the table it's on, and the rows that print it
+    const keys = [b.tableId, S.tableId, ...Object.keys(tr.tables || {})].filter(k => tr.tables?.[k] && tableById(k)); n.tableId = keys[0] || b.tableId || ""; if (!n.tableId) delete n.tableId;
+    if (n.tableId && $("bCell").checked) { for (const k of new Set(keys)) { busRids(n, k, tr); if (n.rid || (n.via || []).some(v => v.rid)) { n.tableId = k; break; } } }
     const w = edit(id); w.buses ||= []; if (tr.buses?.[i]) w.buses[i] = n; else w.buses.push(n); setTimeout(renderEntry, 0);
   });
   const inp = $("bPlace"); inp.addEventListener("input", () => openPicker(inp, s => { pid = s.id; inp.value = s.label; closePicker(); })); inp.addEventListener("keydown", pickerKeys); inp.addEventListener("blur", () => setTimeout(() => { if (pick?.input === inp) closePicker(); }, 150));
@@ -1973,7 +2002,7 @@ function combinedRunHTML(tr) {
     const mean1 = m => { for (const t of ts) { const v = markMeaning1(t, m); if (v) return v; } for (const t of ts) { const v = markMeaning(t, m); if (v) return v; } return ""; };
     const means = s.mark ? [...new Set((splitMarks(t0, s.mark).length ? splitMarks(t0, s.mark) : [s.mark]).map(mean1).filter(v => v && v.toLowerCase() !== fq.toLowerCase()))] : [];   // ("* Daily" on a daily train says nothing)
     const st = S.stById.get(s.stationId);
-    return `<tr class="${confAt.has(s.stationId) ? "bad" : ""}"><td class="small muted">${i + 1}</td><td>${st ? `${esc(st.name)}<span class="stx muted"> (${esc([st.town, st.state].filter(Boolean).join(", "))})</span>` : esc(stLabel(s.stationId))}${stopDatesText(s) ? ` <span class="small" style="color:var(--warn,#b45309)" title="${esc(s.datesNote || "")}">${esc(stopDatesText(s))}</span>` : ""}${s.est ? ` <span class="small muted" title="Estimated: the Guide doesn't print this time, so the table leaves it out">estimated</span>` : ""}${i === 0 ? ' <span class="small muted">start</span>' : i === list.length - 1 ? ' <span class="small muted">end</span>' : ""}${(tr.buses || []).filter(b => b.stationId === s.stationId).map(b => `<div class="small muted">${esc(busText(b))}</div>`).join("")}</td>
+    return `<tr class="${confAt.has(s.stationId) ? "bad" : ""}"><td class="small muted">${i + 1}</td><td>${st ? `${esc(st.name)}<span class="stx muted"> (${esc([st.town, st.state].filter(Boolean).join(", "))})</span>` : esc(stLabel(s.stationId))}${stopDatesText(s) ? ` <span class="small" style="color:var(--warn,#b45309)" title="${esc(s.datesNote || "")}">${esc(stopDatesText(s))}</span>` : ""}${s.est ? ` <span class="small muted" title="Estimated: the Guide doesn't print this time, so the table leaves it out">estimated</span>` : ""}${i === 0 ? ' <span class="small muted">start</span>' : i === list.length - 1 ? ' <span class="small muted">end</span>' : ""}${(tr.buses || []).filter(b => b.stationId === s.stationId).map(b => `<div class="small muted">${esc(busText(b))}${b.via?.length ? ` via ${esc(busVia(b))}` : ""}</div>`).join("")}</td>
       <td class="t ${Core.isPM(s.arr) ? "pm" : ""}">${s.pass ? "—" : esc(Core.fmt12(s.arr || ""))}</td><td class="t ${Core.isPM(s.dep) ? "pm" : ""}">${s.pass ? "" : esc(Core.fmt12(s.dep || ""))}</td>
       ${hasDays ? `<td class="small">${esc(dayOf(s))}</td>` : ""}<td class="small mkm">${means.map(esc).join("<br>")}${s.mark && !means.length ? `<span class="muted" title="Mark ${esc(s.mark)} isn't in its table's marks">(mark ${esc(s.mark)})</span>` : ""}</td>
       ${secs.length ? `<td class="small">${esc(s.section || "all")}</td>` : ""}
@@ -3043,7 +3072,7 @@ function renderGrid(el, t) {
         <td class="st"><div class="stline"><button type="button" class="stname" data-act="rstation" title="${esc([stLabel(r.stationId) + " · " + r.stationId, servedText(S.stById.get(r.stationId)), r.orphan ? "" : r.stationId.startsWith("NEW-") ? "Click to fix its name, town or state, or swap in another station" : "Click to flag a fix for the ArcGIS layer, or swap in a different station on this row"].filter(Boolean).join("\n"))}">${esc(S.stById.get(r.stationId)?.name || r.stationId)}<span class="muted small"> ${esc(S.stById.get(r.stationId)?.state || "")}</span>${r.tz ? `<span class="muted small" title="Time zone on this row"> · ${esc(r.tz)}</span>` : ""}</button>${r.orphan || rowC ? "" : `<button class="ghost" data-act="rins" title="Add stations above this one" aria-label="Add stations above ${esc(S.stById.get(r.stationId)?.name || "")}">＋</button><button class="ghost" data-act="rdiv" title="Add a section line above this station" aria-label="Add section line above">⎺</button>${pairedRow(rows, ri) ? "" : `<button class="ghost" data-act="rpair" title="Give this station two rows, arriving and leaving. Times already here go on the right one, and a train's other time is filled in from its other tables" aria-label="Two rows (arrive and leave) for ${esc(S.stById.get(r.stationId)?.name || "")}">⇅</button>`}<button class="ghost" data-act="rup" title="Move row up" aria-label="Move row up">↑</button><button class="ghost danger" data-act="rdel" title="Remove row" aria-label="Remove row">✕</button>`}</div></td>
         ${showOrd ? `<td class="ord"><input data-k="ord" class="${S.ordPending.has(ordKey(r)) ? "pending" : ""}" value="${esc(S.ordPending.get(ordKey(r)) ?? stNo(ri))}" inputmode="numeric" autocomplete="off" aria-label="Row number for ${esc(S.stById.get(r.stationId)?.name || "")}" title="Type the row number this station should be, then press Apply row numbers"></td>` : ""}
         ${rowC ? "" : `<td class="mls"><input data-k="mls" value="${esc(r.miles || "")}" inputmode="decimal" aria-label="Miles" ${r.orphan ? "disabled" : ""}></td>`}${adDirs.map(d => adCell(r, d)).join("")}
-        ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}">${busAt(tr, t.id, r.rid).map(b => `<button type="button" tabindex="-1" class="buscell" data-buscell="${esc(tr.id)}|${tr.buses.indexOf(b)}" title="${esc(busText(b))}. Click to change it.">bus ${esc(busCell(b))}</button>`).join("")}</td>`; }).join("")}
+        ${trs.map(host => { const tr = ownerAt(host, ri), isPart = tr !== host; const s = cellFor(tr, r); const hidden = partsOf(host).filter(x => x !== tr && cellFor(x, r)); const txt = Core.formatCell12(s); const ref = !s && !r.divider && isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null; const pm = s && !s.pass && Core.isPM(s.dep || s.arr); const sk = s?.section ? secOf(tr).indexOf(s.section) : -1; return `<td class="cellwrap ${isPart ? "partcell" : ""}"><input ${tr.copyOf ? `readonly title="Repeats No. ${esc(tr.trainNo || "")}'s times: edit them in its own column"` : ""} class="cell ${tr.copyOf ? "copycell" : ""} ${pm ? "pm" : ""} ${s?.disp ? "disp" : ""} ${s?.unconf ? "unconf" : ""} ${sk >= 0 ? "insec sec" + (sk % 4) : ""}" ${hidden.length ? `title="${esc(hidden.map(x => `No. ${x.trainNo} also stops here (${Core.formatCell12(cellFor(x, r))}) but shares this column — give it its own row`).join("; "))}"` : s?.unconf ? `title="Copied from another guide, not checked yet: Enter (or retyping it) marks it checked"` : sk >= 0 ? `title="${esc(s.section)} section"` : isPart ? `title="No. ${esc(tr.trainNo || "")}"` : ""} data-train="${esc(tr.id)}" data-rid="${esc(r.rid)}" data-sid="${esc(r.stationId)}" value="${esc(txt)}" ${ref ? `placeholder="${esc(Core.formatCell12(ref))}" title="${esc("From " + ref.fromLabel + ". Typing here enters a time on this table instead.")}"` : ""} ${hidden.length ? `data-clash="${esc(hidden.map(x => `No. ${x.trainNo} also stops here: ${Core.formatCell12(cellFor(x, r))}`).join("; "))}"` : ""} autocomplete="off" aria-label="${esc((S.stById.get(r.stationId)?.name || "") + " train " + (tr.trainNo || ""))}">${busAt(tr, t.id, r.rid).map(b => `<button type="button" tabindex="-1" class="buscell" data-buscell="${esc(tr.id)}|${tr.buses.indexOf(b.b)}" title="${esc(busText(b.b))}. Click to change it.">bus ${esc(busCell(b))}</button>`).join("")}</td>`; }).join("")}
         <td></td></tr>`)).join("")}
         <tr class="addrow"><td class="st" colspan="${(showOrd ? 2 : 1) + nM}"><input id="addRow" placeholder="＋ Add a station row…" autocomplete="off"></td><td colspan="${trs.length + nM + nAd}" class="small muted"><button type="button" class="small-btn" id="btnAddExGrid" style="margin-right:8px" title="Add train numbers, and the stations and times of any already entered elsewhere">＋ Add trains or stations…</button>${(() => { const cs = carrySource(), ok = cs && carryCache.get(cs.id)?.tables?.length, nm = ok ? cs.name.replace(/^Official Guide,?\s*(of the Railways,?\s*)?/i, "") : "another guide"; return cs && !S.viewOnly ? `<button type="button" class="small-btn" id="btnWalkFrom" style="margin-right:8px" title="Tick trains from any ${esc(nm)} table (the other direction, another destination) and bring them onto this one">＋ Trains from ${ok ? `a ${esc(nm)} table` : "another guide's table"}…</button>` : ""; })()}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnBulkRows" style="margin-right:8px" title="Tick several station rows (or every station after one) and take them off this table, with the trains' times there">✕ Remove stations…</button>` : ""}${rows.some(r => !r.divider) && !S.viewOnly ? `<button type="button" class="small-btn" id="btnLikeRows" style="margin-right:8px" title="Compare this table's stations with another table's (the other direction, or the same line) and add the ones missing here, in their right places">＋ Missing stations from another table…</button>` : ""}${rows.some(r => !r.divider) ? `<button type="button" class="small-btn" id="btnRevRows" style="margin-right:8px" title="Add a second section below with the same stations in reverse order (the other direction, printed as its own half of the table)">＋ Same stations, reversed…</button>` : ""}${rows.length ? "Pick a station with Tab to type its miles next, or Enter to go straight to the next station." : "Add the stations down the side in the order printed, then fill in each train's column."}</td></tr>
       </tbody>
@@ -3051,6 +3080,7 @@ function renderGrid(el, t) {
     ${symbolBar()}
     <div class="legend"><span><code>735</code> <code>1935</code> <code>7:35 pm</code> leaving time</span><span><code>1115/1135</code> <code>1:15/1:35 pm</code> arrives/departs</span><span><code>735/</code> <code>Arr. 735</code> <code>ar 735p</code> arrives only</span><span><code>/735</code> <code>Lv. 735</code> leaves only</span><span><code>740p</code> <code>noon</code> <code>night</code></span><span><code>735f</code> <code>735♮</code> <code>453 p a</code> time + mark</span><span><code>—</code> doesn't stop</span><span>p.m. shows <b>bold</b></span></div>
     ${marksLine(t, [...tableMarks(t).map(x => x.mark), ...trs.flatMap(tr => tStops(tr).map(x => x.mark))])}
+    ${busListHTML(t, trs)}
     ${gridEquipmentHTML(trs)}
     <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
       ${(() => { const wr = S.railroads.find(x => x.id === LS.get("walkBack", "")); return wr && wr.abbrev === t.rr ? `<button class="small-btn" id="btnWalkBack" title="Back to ${esc(rrLabel(wr))}'s tables, to add the next one">← ${esc(wr.abbrev)}: next table</button>` : ""; })()}
@@ -4797,7 +4827,7 @@ async function buildRows(only) {
       memo.get(mk).forEach((v, j) => { r[cols[j][0]] = v; }); });
     // bus connections go on each run's first row, as JSON: [{dir, sid, at, pid, place, dep, arr, days, by, note}]
     { const iBus = I("bus_connections"), done = new Set(); rows.forEach((r, n) => { while (r.length <= iBus) r.push(""); const bs = rowTr[n].buses, k = r[0] + "|" + r[iId] + "|" + r[iSec]; if (!bs?.length || done.has(k)) return; done.add(k);
-      r[iBus] = JSON.stringify(bs.map(b => ({ dir: b.dir, sid: b.stationId, at: stName(b.stationId), ...(b.placeId ? { pid: b.placeId } : {}), place: busPlace(b), ...Object.fromEntries(["dep", "arr", "days", "by", "note"].filter(x => b[x]).map(x => [x, b[x]])) }))); }); }
+      r[iBus] = JSON.stringify(bs.map(b => ({ dir: b.dir, sid: b.stationId, at: stName(b.stationId), ...(b.placeId ? { pid: b.placeId } : {}), place: busPlace(b), ...(b.via?.length ? { via: b.via.map(v => ({ place: v.place || stName(v.placeId), ...(v.placeId ? { pid: v.placeId } : {}), ...(v.xy ? { xy: v.xy } : {}), ...(v.t ? { t: v.t } : {}) })) } : {}), ...Object.fromEntries(["no", "xy", "dep", "arr", "days", "by", "note"].filter(x => b[x]).map(x => [x, b[x]])) }))); }); }
     // trains at stations marked not mapped (Mexico, Costa Rica) carry a tag, so the map leaves them out of its missing-stations list
     const iSt = I("station_id"), iTag = I("tags"), away = new Set(), unm = new Set((S.newStations || []).filter(x => x.unmapped || (x.country && !["US", "CA"].includes(x.country))).map(x => x.id));
     rows.forEach((r, n) => { if (S.stById.get(r[iSt])?.unmapped || unm.has(r[iSt])) away.add(r[0] + "|" + rowTr[n].id); });
@@ -5013,7 +5043,7 @@ async function remapMany(map) {
     for (const d of tq.docs) { const t = structuredClone(d.data()); if ((t.rows || []).some(r => map.has(r.stationId))) { t.rows.forEach(r => { if (map.has(r.stationId)) r.stationId = m(r.stationId); }); await S.db.doc(`sources/${src.id}/tables/${d.id}`).set(t); changed++; } }
     for (const d of rq.docs) {
       const w = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : structuredClone(d.data());   // the database hands back read-only data: change a copy
-      const fix = arr => (arr || []).forEach(x => { if (x && map.has(x.stationId)) x.stationId = m(x.stationId); if (x && map.has(x.otherStationId)) x.otherStationId = m(x.otherStationId); if (x && map.has(x.placeId)) x.placeId = m(x.placeId); });
+      const fix = arr => (arr || []).forEach(x => { if (x && map.has(x.stationId)) x.stationId = m(x.stationId); if (x && map.has(x.otherStationId)) x.otherStationId = m(x.otherStationId); if (x && map.has(x.placeId)) x.placeId = m(x.placeId); (x?.via || []).forEach(v => { if (map.has(v.placeId)) v.placeId = m(v.placeId); }); });
       const before = JSON.stringify(w); fix(w.stops); fix(w.throughFrom); fix(w.throughTo); fix(w.buses); fix([w.continuesFrom, w.continuesAs]);
       (w.equipment || []).forEach(e => { if (map.has(e.from)) e.from = m(e.from); if (map.has(e.to)) e.to = m(e.to); });
       if (JSON.stringify(w) !== before) {
@@ -5036,7 +5066,7 @@ async function remapStation(oldId, newId) {
     for (const d of tq.docs) { const t = structuredClone(d.data()); if ((t.rows || []).some(r => r.stationId === oldId)) { t.rows.forEach(r => { if (r.stationId === oldId) r.stationId = newId; }); await S.db.doc(`sources/${src.id}/tables/${d.id}`).set(t); changed++; } }
     for (const d of rq.docs) {
       const w = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : structuredClone(d.data());   // the database hands back read-only data: change a copy
-      const fix = arr => (arr || []).forEach(x => { if (x?.stationId === oldId) x.stationId = newId; if (x?.otherStationId === oldId) x.otherStationId = newId; if (x?.placeId === oldId) x.placeId = newId; });
+      const fix = arr => (arr || []).forEach(x => { if (x?.stationId === oldId) x.stationId = newId; if (x?.otherStationId === oldId) x.otherStationId = newId; if (x?.placeId === oldId) x.placeId = newId; (x?.via || []).forEach(v => { if (v.placeId === oldId) v.placeId = newId; }); });
       const before = JSON.stringify(w); fix(w.stops); fix(w.throughFrom); fix(w.throughTo); fix(w.buses); fix([w.continuesFrom, w.continuesAs]);
       (w.equipment || []).forEach(e => { if (e.from === oldId) e.from = newId; if (e.to === oldId) e.to = newId; });   // equipment ends too
       if (JSON.stringify(w) !== before) {
@@ -6118,7 +6148,7 @@ async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", u
       const others = Object.keys(o.tables || {}).filter(k => k !== t.id);
       const ki = Object.fromEntries(Object.entries(o.knownIssues || {}).filter(([k]) => !others.some(x => k.includes(x))));
       const { tables: _t, stops: _s, progress: _p, updatedAt: _u, knownIssues: _k, id: _d, ...rest } = structuredClone(o);
-      if (rest.buses) rest.buses = rest.buses.filter(b => !b.tableId || b.tableId === t.id).map(({ rid, ...b }) => ({ ...b, tableId: tid, ...(rid && rowOf({ rid }) ? { rid: rowOf({ rid }) } : {}), ...(unconf ? { unconf: true } : {}) }));
+      if (rest.buses) rest.buses = rest.buses.filter(b => !b.tableId || b.tableId === t.id).map(({ rid, atRid, ...b }) => ({ ...b, ...(b.via ? { via: b.via.map(({ rid: r0, ...v }) => ({ ...v, ...(r0 && rowOf({ rid: r0 }) ? { rid: rowOf({ rid: r0 }) } : {}) })) } : {}), ...(atRid && rowOf({ rid: atRid }) ? { atRid: rowOf({ rid: atRid }) } : {}), tableId: tid, ...(rid && rowOf({ rid }) ? { rid: rowOf({ rid }) } : {}), ...(unconf ? { unconf: true } : {}) }));
       remember(`${trainsPath()}/${id}`, null);
       // another road's connecting train comes in as a placeholder by default (Dylan, Dec 26): its number in this guide isn't known
       // until that road's own table is in, so it keeps the old number only as a hint; it keeps its id, so links still find it
@@ -7991,7 +8021,7 @@ function renderTableView(el, t) {
   const cell = (col, r) => {
     const hits = col.map(tr => cellFor(tr, r) || (isRefIn(tr, t.id, allTrs) ? refCell(tr, t.id, r, rows, refCache) : null)).filter(Boolean);
     const bus = col.flatMap(tr => busAt(tr, t.id, r.rid)); bus.forEach(b => { if (b.mark) used.add(b.mark); });
-    if (!hits.length) return bus.length ? `<td class="tv-t tv-ref ${bus.some(b => Core.isPM(b.dir === "to" ? b.arr || b.dep : b.dep || b.arr)) ? "pm" : ""}" title="${esc(bus.map(busText).join("; "))}">bus ${bus.map(b => esc(busCell(b))).join(" / ")}</td>` : `<td class="tv-t"></td>`;
+    if (!hits.length) return bus.length ? `<td class="tv-t tv-ref ${bus.some(b => Core.isPM(b.t)) ? "pm" : ""}" title="${esc(bus.map(b => busText(b.b)).join("; "))}">bus ${bus.map(b => esc(busCell(b))).join(" / ")}</td>` : `<td class="tv-t"></td>`;
     hits.forEach(s => { if (s.mark) used.add(s.mark); });
     const pm = hits.some(s => !s.pass && Core.isPM(s.dep || s.arr));
     const allRef = hits.every(s => s.derived);
@@ -8050,6 +8080,7 @@ function renderTableView(el, t) {
   };
   el.innerHTML = `<div class="tv-panels">${panels.map(panelHTML).join("")}</div>
   ${marksLine(t, [...used])}
+  ${busListHTML(t, allTrs)}
   ${t.notes ? `<p class="small muted" style="margin:0;white-space:pre-line">${esc(t.notes)}</p>` : ""}
   <p class="small muted" style="margin:0">Times are as printed (${esc(t.tz || "ET")}, ${esc(t.basis || "time basis not stated")}). <b>Bold</b> times are p.m.</p>`;
   el.querySelectorAll("[data-trview]").forEach(b => b.onclick = () => openTrainRecord(b.dataset.trview, t.id, true));
