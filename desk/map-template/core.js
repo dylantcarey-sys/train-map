@@ -147,6 +147,7 @@ const MapCore = (() => {
       t.stops.push({ ign, miles: parseFloat(r.miles), printed: ign ? [r.arrival, r.departure].filter(Boolean).join("/") : "", seq: +r.stop_sequence || t.stops.length + 1, sid: r.station_id, name: r.station || r.station_id, town: r.city || "", state: r.state || "", arr: ign ? "" : r.arrival || "", dep: ign ? "" : r.departure || "", el: [r.arrival_elapsed_min, r.departure_elapsed_min].map(v => v === "" || v == null ? NaN : +v), tz: r.tz || "ET", arrTz: r.arrival_tz || r.tz || "ET", depTz: r.departure_tz || r.tz || "ET", mark: r.mark || "", markMeaning: r.mark_meaning || "", notes: r.stop_notes || "", shared: r.stop_section === "shared", sdays: r.stop_days || "", via: String(r.via || "").split(/;\s*/).filter(Boolean), tables: (r.tables || "").split(/;\s*/).filter(Boolean) });
       if (!t.links) { const lk = (txt, dir, kind) => String(txt || "").split(/;\s*/).map(x => x.match(/^(.+?)(?: at (.+?) \((\S+)\))?$/)).filter(m => m && m[1].trim()).map(m => ({ id: m[1].trim(), sid: m[3] || "", at: m[2] || "", dir, kind }));
         t.links = [...lk(r.continues_from, "from", "cars"), ...lk(r.continues_as, "to", "cars"), ...lk(r.connects_from, "from", "conn"), ...lk(r.connects_to, "to", "conn")]; t.tags = String(r.tags || "").split(/;\s*/).filter(Boolean); }
+      if (r.bus_connections && !t.buses) { try { t.buses = JSON.parse(r.bus_connections); } catch { } }   // buses the timetable lists as connections
     }
     const out = [];
     for (const t of by.values()) {

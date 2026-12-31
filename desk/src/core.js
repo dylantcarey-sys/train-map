@@ -531,6 +531,6 @@ const Core = (() => {
     });
     return { rows: out, added };
   }
-  return { alignRows, addAlignedRows, daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
+  return { alignRows, addAlignedRows, daysPerWeek, normDays, tableNoSort, fmt12, formatCell12, servedNear, servedKey, DEFAULT_MARKS, marksFromNotes, dayClock, TZ_OFF, mergeStops, toMin, pad, stationId, parseMonthDate, guideName, parseTime, ambiguousTime, parseCell, formatCell, isPM, effectiveTimes, buildIndex, search, toCSV, parseCSV, stationsFromCSV, trainNoSort, MON_SHORT };
 })();
 if (typeof module !== "undefined") module.exports = Core;
