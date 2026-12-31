@@ -214,6 +214,52 @@ const MapCore = (() => {
     t.start = t.stops[0].depAbs; t.end = t.stops[t.stops.length - 1].arrAbs;
   }
 
+  // ---------- service with no train times (Dylan, Dec 30) ----------
+  // Tables that list stations only (suburban service) and station lists with a frequency (Long Island Table 1): drawn as lines,
+  // no trains. service: [{source, sourceDate, rr, rrName, no, title, pages, inGuide, secs: [[[StationID, miles|null], …], …], freq: {StationID: "½ hr"}}]
+  // Lists that aren't printed in line order (alphabetical, or branches run together) take their order from here.
+  const n5 = s => s.split(" ").map(x => "STN-" + x.padStart(5, "0"));
+  const SERVICE_RUNS = {
+    LIRR: ["73 76 89 90 91 101 102 103 104 105 106 112 113 114 126 127 128 3823 141 142 143 144 145 146 147 148 149 150 151 152 153 154",   // main line
+      "128 129 130 131 132 133 134 135 136 137 138 139 140", "114 115 116 117 118 119 120 121 122 123 124 125", "106 107 108 109 110 111",   // Port Jefferson, Oyster Bay, Hempstead
+      "76 77 3827 78 79 80 81 82 83 84 85 86 87 88", "91 213 212 211 203 197 196 195 194 193 192 191 190 189 188 187 186 185 183 182 181 180 179 178 177 176 175 174 173",   // Port Washington; Babylon and Patchogue
+      "91 215 214 212", "141 184 183", "197 198 199 200 201 202", "203 204 205 206 207 208 209 210", "203 216 217 218 219 220",   // St. Albans, Central Branch, Long Beach, Far Rockaway, West Hempstead
+      "97 98 100 91", "74 96 95 94 93 92 91", "74 75 76"].map(n5),   // Atlantic, lower Montauk, Long Island City
+    // Penn Central Table 41, Nov 1970 (Metropolitan Region): Hudson, Harlem, New Haven, New Canaan, Danbury–Pittsfield, Waterbury
+    PC: ["282 362 620 588 607 657 602 647 635 611 599 670 578 583 586 566 539 592 653 629 639 623 283 560 622 562 606 626 601 573 553 540 552 615 284",
+      "620 603 608 655 621 572 543 667 666 659 612 571 546 656 559 640 585 664 590 665 658 594 610 587 654 630 550 609 541 593 579 633 561 545 624 625 648 669 567 649 660 537 605 555 589 558 628 551",
+      "666 632 554 627 617 596 600 584 638 631 582 557 636 619 361 618 564 637 360 568 663 581 643 569 359 651 604 351", "361 576 645 646 671 652 614",
+      "360 668 549 575 544 634 542 563 547 616 574 595 556 662 570 548 642 580 591 650 597 598 293", "359 565 538 641 613 661"].map(n5),
+    PATH: ["1203 1204 1205 1206 1208 221", "1202 1201 1200 1199 1198 1005", "1198 1207 1204", "1005 1207"].map(n5)
+  };
+  // terminals such a list leaves out, but its trains ran from: Grand Central; the North Western's station for its suburban table
+  const SERVICE_ENDS = new Set(["STN-00282"]), SERVICE_FROM = { CNW: "STN-01178" };
+  const crowMiles = (a, b) => { const r = Math.PI / 180, h = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lon - a.lon) * r / 2) ** 2; return 7917.5 * Math.asin(Math.sqrt(h)); };
+  // the station-to-station pieces of one list. Within a section each station follows the one above; a section that starts on a branch
+  // joins the station it leaves from: the one nearest it in miles that is no farther away than the printed miles allow
+  function servicePairs(e, stations) {
+    const pairs = [], seen = new Set(), at = sid => stations.get(sid);
+    const add = (a, b) => { if (a === b || !at(a) || !at(b)) return; const k = [a, b].sort().join("|"); if (!seen.has(k)) { seen.add(k); pairs.push([a, b]); } };
+    const fits = (a, b) => at(a[0]) && at(b[0]) && a[1] != null && b[1] != null && b[1] > a[1] && crowMiles(at(a[0]), at(b[0])) <= (b[1] - a[1]) * 1.05 + 0.3;
+    const runs = (e.freq || e.rr === "PATH") && SERVICE_RUNS[e.rr];   // other tables of these railroads are in line order
+    if (runs) { const has = new Set([...e.secs.flat().map(r => r[0]), ...SERVICE_ENDS]); for (const r of runs) { const l = r.filter(x => has.has(x) && at(x)); for (let i = 1; i < l.length; i++) add(l[i - 1], l[i]); } return pairs; }
+    const from = SERVICE_FROM[e.rr], secs = (from ? [[[from, 0]], ...e.secs] : e.secs).map(sec => sec.filter(r => at(r[0]))).filter(sec => sec.length);
+    secs.forEach((sec, k) => {
+      for (let i = 1; i < sec.length; i++) add(sec[i - 1][0], sec[i][0]);
+      if (!k) return;
+      const best = secs.slice(0, k).flat().filter(r => r[0] !== sec[0][0] && fits(r, sec[0])).sort((a, b) => b[1] - a[1])[0];
+      if (best && !secs.slice(0, k).flat().some(r => r[0] === sec[0][0])) add(best[0], sec[0][0]);
+    });
+    // a section that ends short of a station farther down the list (two routes that come together again) joins it
+    secs.forEach((sec, k) => { const end = sec[sec.length - 1], nx = secs.slice(k + 1).flat().filter(r => fits(end, r)).sort((a, b) => a[1] - b[1])[0]; if (nx) add(end[0], nx[0]); });
+    return pairs;
+  }
+  // as trains with no times, so prepareTrips finds their routes like any train's
+  function serviceTrips(service, source, stations) {
+    return (service || []).filter(e => e.source === source).flatMap((e, i) => servicePairs(e, stations).map(([a, b], j) => ({ id: `${e.rr} service ${i}.${j}`, rr: e.rr, rrName: e.rrName, tags: [], entry: e,
+      stops: [a, b].map(sid => ({ sid, name: stations.get(sid).name, depAbs: 0, arrAbs: 0 })) })));
+  }
+
   // ---------- served-by matching ----------
   const STOP = /\b(the|railroad|railway|railways|rail|road|company|corporation|corp|transportation|co|inc|lines?|system)\b/g;
   const normRR = s => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z ]/g, " ").replace(STOP, " ").replace(/\band\b/g, " ").replace(/\s+/g, " ").trim();
@@ -415,8 +461,16 @@ const MapCore = (() => {
             const pairs = []; for (const x of ca) for (const y of cb) if (x.comp === y.comp) pairs.push([x, y]);
             const same = pr => [...pr[0].lines].some(l => pr[1].lines.has(l));
             pairs.sort((p1, p2) => (p2[0].own && p2[1].own) - (p1[0].own && p1[1].own) || same(p2) - same(p1) || p1[0].d + p1[1].d - p2[0].d - p2[1].d);
-            const best = pairs[0], tries = [];
-            for (const pr of pairs.slice(0, 6)) {
+            // among pairs on the train's own lines at both ends the cheapest wins: the route plus 15 times the way from each
+            // station to its line. Paired track still keeps both stations on one track (the other choice is a long way round), but a
+            // station standing on its line doesn't jump to another one 2 km away (New Rochelle to 125th Street by way of Hell Gate,
+            // Roslindale to Back Bay past the West Roxbury branch; Dylan, Dec 30)
+            const best = pairs[0], tries = []; let pickCost = Infinity, pickOwn = null;
+            const bothOwn = pr => !!(pr[0].own && pr[1].own);
+            for (const pr of pairs.slice(0, 8)) {
+              if (pickOwn && (pickOwn.own !== bothOwn(pr) || !pickOwn.own)) break;
+              const snapCost = 15 * (pr[0].d + pr[1].d);
+              if (snapCost + dist(net.nodes[pr[0].id], net.nodes[pr[1].id]) >= pickCost) continue;
               const o = { pts: null, used: [], why: "", fix: "", at: null, long: false };
               const sd = dist(net.nodes[pr[0].id], net.nodes[pr[1].id]);
               const r = route(net, pr[0].id, pr[1].id, fac, sd * 5 + 25000);
@@ -428,9 +482,10 @@ const MapCore = (() => {
                 else if (ownLen >= len * 0.8) { o.pts = [a.p, ...via, b.p]; o.used = r.lines; o.long = true; }
                 else { o.why = "the only rail route found is a long detour over other railroads' lines"; o.fix = "Check for a missing or broken line between these stations, or fill in “Served by” on the lines this train used."; o.at = [(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2]; }
               } else { o.why = "no connected rail line between them"; o.fix = "Check the lines layer between these stations for a gap."; }
-              tries.push(o); if (o.pts && !o.long) break;
+              tries.push(o);
+              if (o.pts && !o.long) { const c = snapCost + r.steps.reduce((s, [u, v, li]) => s + dist(net.nodes[u], net.nodes[v]) * (li < 0 ? 1.5 : fac ? fac(li) : 1), 0); if (c < pickCost) { pickCost = c; pickOwn = { own: bothOwn(pr), o }; } }
             }
-            const pick = tries.find(o => o.pts && !o.long) || tries.find(o => o.pts) || tries[0];
+            const pick = pickOwn?.o || tries.find(o => o.pts) || tries[0];
             if (pick) ({ pts, used, why, fix, at, long } = pick);
             if (best) {
             } else if (!ca.length || !cb.length) {
@@ -623,6 +678,6 @@ const MapCore = (() => {
     }
     return { rows, source, trains: groups.size, range: gtfsRange(t), feedVersion: fi?.feed_version || "" };
   }
-  return { positionsAt, lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
+  return { serviceTrips, servicePairs, positionsAt, lineFactorFor, packLeg, unpackLeg, parseService, runsOnDate, addDays, weekdayOf, daysBetween, fmtDate, DATE_SHIFTS, shiftKey, gtfsToRows, gtfsRange, daysText, firstStopFor, toMerc, TZ_OFF, toMin, DAYS, parseCSV, parseDays, tripsFromExport, normRR, servedBy, servedField, buildNetwork, route, prepareTrips, positionAt, lastStopFor, fmtClock, fmt12 };
 })();
 if (typeof module !== "undefined") module.exports = MapCore;
