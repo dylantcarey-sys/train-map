@@ -146,7 +146,7 @@ const MapCore = (() => {
       const ign = /^(yes|true|1)$/i.test(String(r.time_ignored || "").trim());
       t.stops.push({ ign, miles: parseFloat(r.miles), printed: ign ? [r.arrival, r.departure].filter(Boolean).join("/") : "", seq: +r.stop_sequence || t.stops.length + 1, sid: r.station_id, name: r.station || r.station_id, town: r.city || "", state: r.state || "", arr: ign ? "" : r.arrival || "", dep: ign ? "" : r.departure || "", el: [r.arrival_elapsed_min, r.departure_elapsed_min].map(v => v === "" || v == null ? NaN : +v), tz: r.tz || "ET", arrTz: r.arrival_tz || r.tz || "ET", depTz: r.departure_tz || r.tz || "ET", mark: r.mark || "", markMeaning: r.mark_meaning || "", notes: r.stop_notes || "", shared: r.stop_section === "shared", sdays: r.stop_days || "", via: String(r.via || "").split(/;\s*/).filter(Boolean), tables: (r.tables || "").split(/;\s*/).filter(Boolean) });
       if (!t.links) { const lk = (txt, dir, kind) => String(txt || "").split(/;\s*/).map(x => x.match(/^(.+?)(?: at (.+?) \((\S+)\))?$/)).filter(m => m && m[1].trim()).map(m => ({ id: m[1].trim(), sid: m[3] || "", at: m[2] || "", dir, kind }));
-        t.links = [...lk(r.continues_from, "from", "cars"), ...lk(r.continues_as, "to", "cars"), ...lk(r.connects_from, "from", "conn"), ...lk(r.connects_to, "to", "conn")]; t.tags = String(r.tags || "").split(/;\s*/).filter(Boolean); }
+        t.links = [...lk(r.continues_from, "from", "cars"), ...lk(r.continues_as, "to", "cars"), ...lk(r.connects_from, "from", "conn"), ...lk(r.connects_to, "to", "conn")]; t.tags = String(r.tags || "").split(/;\s*/).filter(Boolean); t.lineOnly = t.tags.includes("lineonly"); }
       if (r.bus_connections && !t.buses) { try { t.buses = JSON.parse(r.bus_connections); } catch { } }   // buses the timetable lists as connections
     }
     const out = [];
@@ -240,7 +240,7 @@ const MapCore = (() => {
       const g = dir === "to" ? segs[segs.length - 1] : segs[0], cur = g.t, c = [];
       if (g.other && cur.stops[dir === "to" ? g.b : g.a].sid === NY_PENN) break;   // under another name: New York is where its cars came from
       for (const l of links(cur)) {
-        if (l.kind !== "cars" || l.dir !== dir || seen.has(l.t)) continue;
+        if (l.kind !== "cars" || l.dir !== dir || seen.has(l.t) || l.t.lineOnly) continue;
         const J = dir === "to" ? carsJoin(cur, l.t, l.sid) : carsJoin(l.t, cur, l.sid); if (!J) continue;
         if (dir === "to" ? J.i !== cur.stops.length - 1 || J.j >= l.t.stops.length - 1 : J.j !== 0 || J.i < 1) continue;   // the cars leave (or join) it on the way: a section
         const seg = dir === "to" ? { t: l.t, a: J.j, b: l.t.stops.length - 1 } : { t: l.t, a: 0, b: J.i };
@@ -260,7 +260,7 @@ const MapCore = (() => {
   // arrive (`waitFrom`), and one whose cars are picked up on the way stands at its last until that train comes in (`waitTo`); up to 4 hours
   function setWaits(trips, links) {
     for (const t of trips) { t.waitFrom = []; t.waitTo = []; }
-    for (const a of trips) for (const l of links(a)) { if (l.kind !== "cars" || l.dir !== "to") continue;
+    for (const a of trips) for (const l of links(a)) { if (l.kind !== "cars" || l.dir !== "to" || l.t.lineOnly) continue;
       const b = l.t, i = at(a, l.sid), j = at(b, l.sid); if (i < 0 || j < 0) continue;
       if (j === 0) { const w = mod(b.stops[0].depAbs - a.stops[i].arrAbs, 1440); if (w > 0 && w <= 240) b.waitFrom.push({ t: a, w, k: Math.round((a.stops[i].arrAbs + w - b.stops[0].depAbs) / 1440) }); }
       else if (i === a.stops.length - 1) { const w = mod(b.stops[j].arrAbs - a.end, 1440); if (w > 0 && w <= 240) a.waitTo.push({ t: b, w, k: Math.round((a.end + w - b.stops[j].arrAbs) / 1440) }); } }

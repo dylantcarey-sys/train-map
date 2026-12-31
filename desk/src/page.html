@@ -4640,14 +4640,26 @@ $("btnNewTrain").onclick = () => {
 };
 
 // ---------- export ----------
-async function allTrainsForExport(only) {
+// a connecting train printed with one time only, at its far end (Ottawa 12:55 p.m. from NJR 9): the map draws its line to the station
+// where they meet, but runs no train on it. That station's time here only puts the two in order (40 miles an hour); it's never shown
+function lineOnlyTrain(tr) {
+  const timed = (tr.stops || []).filter(s => s.stationId && (s.arr || s.dep) && !s.disp && !s.pass); if (new Set(timed.map(s => s.stationId)).size !== 1) return tr;
+  const s = timed[0], a = links(tr, "from").find(l => l?.stationId && l.stationId !== s.stationId), b = links(tr, "to").find(l => l?.stationId && l.stationId !== s.stationId), l = a || b; if (!l) return tr;
+  const [h, m] = (s.arr || s.dep).split(":").map(Number), gap = Math.max(10, Math.round(kmBetween(S.stById.get(s.stationId), S.stById.get(l.stationId)) / 64 * 60)), t = (((h * 60 + m + (a ? -gap : gap)) % 1440) + 1440) % 1440;
+  const hm = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`, end = { ...s, rid: "", mark: "", notes: "", miles: "", stationId: l.stationId, arr: a ? "" : hm, dep: a ? hm : "", single: undefined };
+  return { ...tr, stops: a ? [end, s] : [s, end], tags: [...(tr.tags || []), "lineonly"] };
+}
+// on the map only (Dylan, Dec 31): connecting trains whose number isn't known yet, of railroads with no table entered in this guide
+// (Canadian Pacific's Ottawa and Quebec trains at Montreal, Nov 1968). A railroad with its own tables may have the train already
+async function allTrainsForExport(only, waiting = false) {
   const out = [];
   for (const src of [...S.sources].filter(s => !only || only.includes(s.id)).sort((a, b) => (a.date || "").localeCompare(b.date || ""))) {
     const [tq, rq] = await Promise.all([S.db.collection(`sources/${src.id}/tables`).get(), S.db.collection(`sources/${src.id}/trains`).get()]);
     const tables = new Map(tq.docs.map(d => [d.id, { id: d.id, ...d.data() }]));
     for (const d of rq.docs) {
-      const tr = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : normTrain({ id: d.id, ...d.data() });
-      if (tr.placeholder && !tr.trainNo && !tr.unnumbered) continue;   // unnumbered placeholders stay in the Desk until they are matched to a real train
+      let tr = src.id === S.sourceId && S.work.get(d.id) ? S.work.get(d.id) : normTrain({ id: d.id, ...d.data() });
+      if (tr.placeholder && !tr.trainNo && !tr.unnumbered && !(waiting && !tr.copyOf && tr.rr && ![...tables.values()].some(t => t.rr === tr.rr))) continue;   // unnumbered placeholders stay in the Desk until they are matched to a real train
+      if (waiting && tr.placeholder && !tr.trainNo && !tr.unnumbered) tr = lineOnlyTrain(tr);
       out.push({ src, tables, tr });
     }
   }
@@ -4760,7 +4772,7 @@ async function buildService() {
   }
   return out;
 }
-async function buildCSV() { const { rows } = await buildRows(); return rows.length ? Core.toCSV(HEAD, rows) : ""; }
+async function buildCSV() { const { rows } = await buildRows(undefined, { waiting: true }); return rows.length ? Core.toCSV(HEAD, rows) : ""; }
 // every run's stops as export rows (HEAD columns); only: source ids to include (all when left out)
 // a station where the time zone changes, printed on one row with its arrival in one zone and its departure in the other
 // (BN 25 Mandan: arrive 4:50 Central, leave 4:00 Mountain; Paradise: arrive 21:05 Mountain, leave 20:08 Pacific) read as a
@@ -4788,10 +4800,10 @@ function zoneChangeFix(stops, tables) {
     if (a != null && pz && off(pz) !== off(za) && back(pt, pz, a, za) && !back(pt, pz, a, pz) && !(d != null && back(a, pz, d, zd))) { s._arrTz = za = pz; }
   });
 }
-async function buildRows(only) {
+async function buildRows(only, opts = {}) {
   const rows = [], rowTr = []; const rrName = ab => rrBizName(ab);
   const link = arr => arr.filter(c => c?.trainNo || c?.rr).map(c => `${c.rr || ""} ${c.trainNo || ""}${c.stationId ? " at " + (S.stById.get(c.stationId)?.name || c.stationId) + " (" + c.stationId + ")" : ""}`.replace(/\s+/g, " ").trim()).join("; ");
-  const allEx = await allTrainsForExport(only), allTr = allEx.map(x => x.tr), tablesBySrc = new Map(allEx.map(x => [x.src.id, x.tables]));
+  const allEx = await allTrainsForExport(only, opts.waiting), allTr = allEx.map(x => x.tr), tablesBySrc = new Map(allEx.map(x => [x.src.id, x.tables]));
   for (const sid of new Set(allEx.map(x => x.src.id))) await loadRRPages(sid);
   for (const { src, tables, tr } of allEx) {
     const keys = Object.keys(tr.tables || {}).filter(k => tables.has(k));
