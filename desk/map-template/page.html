@@ -612,9 +612,9 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
     if (!S.focus) return;
     const line = (t, sym) => { for (const L of t.legs) selLayer.add(new Graphic({ geometry: new Polyline({ paths: [L.pts], spatialReference: WM }), symbol: sym })); };
     // connecting trains: thin dashed in their own colour; the through run: one gold line under its railroads' colours
-    // bus connections: a dotted grey straight line between the two places (the buses' own roads aren't known)
-    const xy = id => { const s = S.stations.get(id); return s && Number.isFinite(s.lon) ? C.toMerc([s.lon, s.lat]) : null; };
-    for (const t of S.focus.run) for (const b of t.buses || []) { const a = xy(b.sid), z = b.pid && xy(b.pid); if (a && z) selLayer.add(new Graphic({ geometry: new Polyline({ paths: [[a, z]], spatialReference: WM }), symbol: { type: "simple-line", color: [90, 90, 90, 0.9], width: 2, style: "short-dot" } })); }
+    // bus connections: a dotted grey line through the bus's stops (approximate: straight between them, the roads aren't known)
+    const xy = o => { const s = o.pid && S.stations.get(o.pid); return s && Number.isFinite(s.lon) ? C.toMerc([s.lon, s.lat]) : o.xy ? C.toMerc(o.xy) : null; };
+    for (const t of S.focus.run) for (const b of t.buses || []) { const via = b.via || [], pts = [{ pid: b.sid }, ...(b.dir === "from" ? [...via].reverse() : via), { pid: b.pid, xy: b.xy }].map(xy).filter(Boolean); if (pts.length > 1 && xy({ pid: b.sid })) selLayer.add(new Graphic({ geometry: new Polyline({ paths: [pts], spatialReference: WM }), symbol: { type: "simple-line", color: [90, 90, 90, 0.9], width: 2, style: "short-dot" } })); }
     for (const t of S.focus.conn) line(t, { type: "simple-line", color: [...hexRGB(S.colors.get(t.rr)), 0.85], width: 2, style: "dash" });
     for (const t of S.focus.run) line(t, { type: "simple-line", color: [242, 183, 5, 0.9], width: 7 });
     for (const t of S.focus.run) line(t, { type: "simple-line", color: [...hexRGB(S.colors.get(t.rr)), 1], width: 3 });
@@ -696,8 +696,9 @@ require(["esri/Map", "esri/views/MapView", "esri/Graphic", "esri/layers/Graphics
   // through cars and connections in the details box; each train's name opens it
   function busHtml(t) {
     if (!t.buses?.length) return "";
-    const f = v => v ? " " + t12(v) : "", item = b => `<li>${b.dir === "to" ? `Leaves ${esc(b.at)}${f(b.dep)}, arrives <b>${esc(b.place)}</b>${f(b.arr)}` : `Leaves <b>${esc(b.place)}</b>${f(b.dep)}, arrives ${esc(b.at)}${f(b.arr)}`}<div class="hint" style="margin:0">${esc([b.days, b.by, b.note].filter(Boolean).join(" · "))}</div></li>`;
-    return `<div class="hint" style="margin-top:6px"><b>Bus connections</b></div><ul class="links">${t.buses.map(item).join("")}</ul>${t.buses.some(b => b.pid && S.stations.has(b.pid) && S.stations.has(b.sid)) ? `<div class="hint" style="margin:0">Dotted on the map as a straight line, not the bus's actual road.</div>` : ""}`;
+    const f = v => v ? " " + t12(v) : "", item = b => `<li>${b.no ? `Bus ${esc(b.no)}: ` : ""}${b.dir === "both" ? `Between ${esc(b.at)} and <b>${esc(b.place)}</b>` : b.dir === "to" ? `Leaves ${esc(b.at)}${f(b.dep)}, arrives <b>${esc(b.place)}</b>${f(b.arr)}` : `Leaves <b>${esc(b.place)}</b>${f(b.dep)}, arrives ${esc(b.at)}${f(b.arr)}`}${b.via?.length ? `<div class="hint" style="margin:0">Via ${b.via.map(v => esc(v.place) + f(v.t)).join(", ")}</div>` : ""}<div class="hint" style="margin:0">${esc([b.dep || b.arr ? "" : "no times printed", b.days, b.by, b.note].filter(Boolean).join(" · "))}</div></li>`;
+    const drawn = t.buses.some(b => S.stations.has(b.sid) && [b, ...(b.via || [])].some(o => o.xy || S.stations.has(o.pid)));
+    return `<div class="hint" style="margin-top:6px"><b>Bus connections</b></div><ul class="links">${t.buses.map(item).join("")}</ul>${drawn ? `<div class="hint" style="margin:0">Dotted on the map: an approximate route, straight between its stops.</div>` : ""}`;
   }
   function linkHtml(t) {
     const run = throughRun(t), ls = linksOf(t);

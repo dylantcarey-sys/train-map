@@ -133,7 +133,7 @@ async function layers() {
     const gaps = res.legs.filter(g => g.straight).length;
     // the light version's file for this guide: its rows, the stations they use and its routes (thinned more)
     const gRows = rows.filter(r => r.source === source);
-    const sids = new Set(); for (const r of gRows) { sids.add(r.station_id); for (const v of String(r.via || "").split(/[;,]/)) if (v.trim()) sids.add(v.trim()); if (r.bus_connections) try { for (const b of JSON.parse(r.bus_connections)) if (b.pid) sids.add(b.pid); } catch { } }
+    const sids = new Set(); for (const r of gRows) { sids.add(r.station_id); for (const v of String(r.via || "").split(/[;,]/)) if (v.trim()) sids.add(v.trim()); if (r.bus_connections) try { for (const b of JSON.parse(r.bus_connections)) for (const o of [b, ...(b.via || [])]) if (o.pid) sids.add(o.pid); } catch { } }
     const gShapes = [], gIx = new Map(), gRoutes = [];
     for (const [k, g] of res.legCache) { const d = C.packLeg({ ...g, pts: simplify(g.pts, LITE_TOL) }); const sk = d.d.join(","); let i = gIx.get(sk); if (i == null) { i = gShapes.length; gShapes.push(d.d); gIx.set(sk, i); } const { d: _d, ...rest } = d; gRoutes.push([seedKey + "#" + k, { ...rest, g: i }]); }
     const gFile = slug(source) + ".json";
