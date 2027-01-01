@@ -1267,7 +1267,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
     if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
     if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
     const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
-window.__deskHook = () => ({ settleLinks, clearStopZones, trainIssues, edit, isCommuter, isRegional, commuterRule, commuterAuto, sbBuild, tableDialog, combinedRunHTML, trainDoc, columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, buildService, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+window.__deskHook = () => ({ settleLinks, carryFreightLines, rrGuide, clearStopZones, trainIssues, edit, isCommuter, isRegional, commuterRule, commuterAuto, sbBuild, tableDialog, combinedRunHTML, trainDoc, columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, buildService, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -6299,6 +6299,9 @@ async function renderTableWalk(el, src, r) {
           const mi = Math.max(0, ...(nt.rows || []).map(q => parseFloat(String(q.miles || "").replace(/,/g, "")) || 0));
           lines.push({ tableNo: String(nt.tableNo || ""), ...(nt.title ? { tableTitle: nt.title } : {}), ...(nt.page ? { page: String(nt.page) } : {}), name: $("wkLine").value.trim(), from: $("wkLFrom").value.trim(), to: $("wkLTo").value.trim(), miles: mi ? String(mi) : "" });
           gx.lines = lines; rrGuide.set(key, gx); S.db.doc(`sources/${src.id}/rrpages/${r.id}`).set(gx).catch(() => notice("Couldn't save the table's line."));
+        } else {   // its lines came with the copy: the first takes what was typed here
+          const l = lines.find(q => q.copiedFrom && tableForLine(q, S.tables.filter(q2 => q2.rr === r.abbrev)) === nt), ty = [["name", "wkLine"], ["from", "wkLFrom"], ["to", "wkLTo"]].filter(([, id]) => lnTyped.has(id) && $(id).value.trim());
+          if (l && ty.length) { gx.lines = lines.map(q => q === l ? { ...q, ...Object.fromEntries(ty.map(([k, id]) => [k, $(id).value.trim()])) } : q); rrGuide.set(key, gx); S.db.doc(`sources/${src.id}/rrpages/${r.id}`).set(gx).catch(() => notice("Couldn't save the table's line.")); }
         } }
       walkStep = { rid: r.id, tid: tid.value, from: o.t.id }; renderTableWalk(el, src, r);
     };
@@ -6713,6 +6716,25 @@ function rrLastPage(sid, r) {
   const pr = rrPageRange(sid, r); return pr ? String(pr[0]) : "";
 }
 const rrSetLastPage = (sid, r, v) => { const m = String(v || "").match(/\d+/); if (m) LS.set(`lastPage:${sid}|${r.id}`, m[0]); };
+// the other guide's lines of one of its tables: the main line and any branches (the section is the successor's when its table is)
+async function linesOfTable(src, r, t) {
+  const o = S.railroads.find(x => x.abbrev === t.rr) || r;
+  const ls = rrGuide.get(`${src.id}|${o.id}`)?.lines || (await S.db.doc(`sources/${src.id}/rrpages/${o.id}`).get().then(x => x.exists ? x.data().lines || [] : []).catch(() => []));
+  return ls.filter(l => lKeyOf(l) ? lKeyOf(l) === tKeyOf(t) : !tKeyOf(t));
+}
+// a copied table with several lines there (branches, a freight-only stretch) brings them all; one with a single line
+// gets its line from its rows, as before (Dylan, Jan 1)
+async function carryTableLines(src, r, t, tb) {
+  const theirs = await linesOfTable(src, r, t); if (theirs.length < 2) return;
+  const key = `${S.sourceId}|${r.id}`, g0 = rrGuide.get(key) || {}, have = g0.lines || [];
+  if (have.some(l => lKeyOf(l) === tKeyOf(tb))) return;
+  const add = theirs.map(l => { const { related: _r, page: _p, workNo: _w, ...c } = structuredClone(l); return { ...c, tableNo: String(tb.tableNo || ""), ...(tb.workNo ? { workNo: String(tb.workNo) } : {}), ...(tb.title ? { tableTitle: tb.title } : {}), ...(tb.page ? { page: String(tb.page) } : {}), copiedFrom: src.id }; });
+  const sk = l => l.tableNo || (l.workNo ? "~" + String(l.workNo).padStart(4, "0") : "~~");
+  const g = { ...structuredClone(g0), lines: [...structuredClone(have), ...add].sort((a, b) => Core.tableNoSort(sk(a), sk(b))) };
+  if (g.milesFromLines) g.miles = linesMiles(g);
+  remember(`sources/${S.sourceId}/rrpages/${r.id}`, rrGuide.get(key) || null);
+  rrGuide.set(key, g); await S.db.doc(`sources/${S.sourceId}/rrpages/${r.id}`).set(g);
+}
 async function carryTable(src, t, mode, page, date, rr0, opts = {}) {
   const asRR = rr0 && t.rr !== rr0.abbrev ? rr0.abbrev : "";   // copying a successor's table (BN's for GN): it becomes this railroad's
   if (!opts.newId && (asRR ? carriedHere(t, rr0) : S.tables.some(x => x.id === t.id))) return 0;
@@ -6734,6 +6756,8 @@ async function carryTable(src, t, mode, page, date, rr0, opts = {}) {
   if (opts.noDate) { tb.noDatePrinted = true; for (const k of ["tableDate", "tableDatePrecision", "tableDateText"]) delete tb[k]; } else delete tb.noDatePrinted;
   tb.carriedFrom = { source: src.id, mode, ...(tid !== t.id || asRR ? { table: t.id, rr: t.rr } : {}) }; tb.createdAt = new Date().toISOString();
   tb.related = [relEnt(src.id, t)];   // its own link, not the other table's
+  // before the table itself, or the guide tab would give it its one line first (autoLines)
+  if (r) { try { await carryTableLines(src, r, t, tb); } catch { notice("Couldn't copy the table's lines."); } }
   await S.db.doc(`${tablesPath()}/${tid}`).set(tb);
   try { await relMirror(tb.related[0], relEnt(S.sourceId, { ...tb, id: tid }), true); } catch { }
   if (opts.tid) opts.tid.value = tid;
@@ -6830,15 +6854,15 @@ function linkSplit(aId, bId) {
 async function carryFreightLines(src, r) {
   const d = carryCache.get(src.id); if (!d) return;
   const key = `${S.sourceId}|${r.id}`, g0 = rrGuide.get(key) || {}, have = g0.lines || [];
-  const theirLines = rrGuide.get(`${src.id}|${r.id}`)?.lines || (await S.db.doc(`sources/${src.id}/rrpages/${r.id}`).get().then(x => x.exists ? x.data().lines || [] : []).catch(() => []));
   const pg = rrLastPage(S.sourceId, r), add = [];
   for (const t of carryFrom(r, d).tables.filter(t => t.service === "freight").sort(guideOrder)) {
     if (carriedHere(t, r) || have.some(l => l.freightOnly && String(l.tableNo || "") === String(t.tableNo || "") && String(l.workNo || "") === String(t.workNo || ""))) continue;
-    const ln = theirLines.find(l => String(l.tableNo || "") === String(t.tableNo || "") && String(l.workNo || "") === String(t.workNo || "")) || {};
-    const o = { tableNo: t.tableNo || "", tableTitle: t.title || "", page: pg, from: ln.from || "", to: ln.to || "", miles: ln.miles || "", freightOnly: true, service: "freight", copiedFrom: src.id };
+    // every line of the table, its branches too (Dylan, Jan 1: only the first came over)
+    const theirs = await linesOfTable(src, r, t);
+    for (const ln of theirs.length ? theirs : [{}]) { const o = { tableNo: t.tableNo || "", tableTitle: t.title || "", page: pg, from: ln.from || "", to: ln.to || "", miles: ln.miles || "", freightOnly: true, service: "freight", copiedFrom: src.id };
     if (ln.name) o.name = ln.name; if (t.workNo) o.workNo = t.workNo;
     if (!o.from && !o.to) { const gl = guessLine(t.title || ""); if (gl) { o.from = gl.from || ""; o.to = gl.to || ""; if (gl.name && !o.name) o.name = gl.name; } }
-    add.push(o);
+    add.push(o); }
   }
   if (!add.length) { notice("Every freight-only table is already here."); renderRailroads(); return; }
   remember(`sources/${S.sourceId}/rrpages/${r.id}`, rrGuide.get(key) || null);
