@@ -4845,12 +4845,26 @@ const carryPick = (key, stationIds, on) => {
 };
 document.addEventListener("click", e => { const a = e.target.closest("[data-pickall],[data-picknone]"); if (!a) return; const key = a.dataset.pickall ?? a.dataset.picknone, on = a.dataset.pickall != null; const ids = new Set(); document.querySelectorAll(`[data-pickst="${CSS.escape(key)}"]`).forEach(c => { c.checked = on; ids.add(c.value); }); carryPick(key, ids, on); });
 document.addEventListener("change", e => { const c = e.target.closest?.("[data-pickst]"); if (c) carryPick(c.dataset.pickst, new Set([c.value]), c.checked); });
+// put the table's columns in the order of a list of trains (Add trains → "Put the table's columns in this order"; Dylan, Jan 1, 2027).
+// A train printed in another's column moves that column; its parts follow it. Columns not in the list keep their order after the others.
+function reorderColumns(ids) {
+  const trs = trainsInTable(), by = new Map(trs.map(x => [x.id, x]));
+  const host = tr => { let h = tr, n = 0; while (n++ < 9) { const c = h.tables?.[S.tableId]?.col; if (!c || c === h.id || !by.has(c)) break; h = by.get(c); } return h; };
+  const hosts = [...new Set(ids.map(id => by.get(id)).filter(Boolean).map(host))], before = trs.filter(x => host(x) === x);
+  for (const x of before) if (!hosts.includes(x)) hosts.push(x);
+  const seq = hosts.flatMap(h => [h, ...trs.filter(x => x !== h && host(x) === h)]);
+  const vals = trs.map(ordT).map((v, i) => v < 9e15 ? v : Date.now() + i).sort((a, b) => a - b); for (let k = 1; k < vals.length; k++) if (vals[k] <= vals[k - 1]) vals[k] = vals[k - 1] + 1;
+  let moved = 0; hosts.forEach((h, k) => { if (before[k] !== h) moved++; });
+  seq.forEach((tr, k) => { if (ordT(tr) !== vals[k]) { const w = edit(tr.id); if (w.tables?.[S.tableId]) w.tables[S.tableId].order = vals[k]; } });
+  return moved;
+}
 // Trains › Add several: type a list of numbers; new ones become blank columns, ones already entered elsewhere can be brought in with their stops
 function addSeveralDialog() {
   const t = curTable(); if (!t) return; S.addHalf = null;
   dialog(`<h2>Add trains</h2>
     <label class="f"><span>Train numbers, in the order the table prints them</span><textarea id="dNos" rows="5" placeholder="e.g. 71, 73, 75, 77&#10;or one per line; add a name with a dash: 17 - The Missouri River Eagle&#10;another road's train with no number: PC ?   ·   173 > PC (through cars)   ·   173 > PC conn (connection)&#10;trains sharing a column: 401-67 (connection)   ·   401>67 (through cars)"></textarea></label>
     <p class="small muted">One number or several, separated by commas, spaces or new lines. To give a train its name as you add it, follow the number with a dash and the name: <b>17 - The Missouri River Eagle</b>. They're added to ${esc(tableName(t))} after the trains already there. Put a railroad first for another road's train, e.g. <b>D&amp;H 35</b>. Leave it blank to start one train whose number you'll fill in later. Another road's train printed with no number: <b>PC ?</b> adds a placeholder column; <b>173 &gt; PC</b> adds No. 173 and a PC placeholder it runs on into (through cars), <b>175 &lt; PC</b> one it comes off. Add <b>conn</b> for a connection instead of through cars (passengers change): <b>173 &gt; PC conn</b>. Trains printed together in one column: <b>401-67</b> for a connection, <b>401&gt;67</b> for through cars (any of them can be another railroad's: <b>52-PC 428</b>). A line of dashes (<b>----</b>) ${isMid(t) ? "starts the right-hand side: the trains after it read up." : "starts the table's next half: the trains after it take their times there."} Match each placeholder to the real train once you've entered that railroad.</p>
+    ${trainsInTable().length ? `<label class="row small" style="gap:6px;margin:6px 0"><input type="checkbox" id="dNosOrder" ${LS.get("addOrder", false) ? "checked" : ""}> <span><b>Put the table's columns in this order.</b> Trains already on the table are moved, not added again; columns you don't type stay after the others. Type a number twice for its repeat column.</span></label>` : ""}
     <details style="margin-top:6px"><summary class="small">Pick numbers from another table</summary>
       <select id="dNosFrom" style="margin-top:6px"><option value="">Choose a table…</option>${S.tables.filter(x => x.id !== t.id && trainsInTableOf(x.id).length).map(x => `<option value="${esc(x.id)}">${esc(tableName(x))} · ${trainsInTableOf(x.id).length} trains</option>`).join("")}</select>
       <div id="dNosPick" class="pick-list" style="margin-top:6px"></div>
@@ -4912,6 +4926,19 @@ function addSeveralDialog() {
       const same = all.filter(x => !mem(x) && !x.copyOf && !x.setupOf && numIs(x, k.rr, k.no));   // a repeat column isn't the train itself
       const ex = k.name ? (same.filter(x => hasName(x, k.name)).length ? same.filter(x => hasName(x, k.name)) : same.filter(x => !(x.trainName || "").trim())) : same;
       items.push(ex.length ? { ...k, kind: "exists", ex } : { ...k, kind: "new", others: same.map(x => x.id) });
+    }
+    if ($("dNosOrder")) LS.set("addOrder", $("dNosOrder").checked);
+    if ($("dNosOrder")?.checked) {
+      // which column each number means: "5-19" is the column holding both, a number typed again is the train's other (repeat) column
+      const used = new Set(), by = new Map(here.map(o => [o.id, o])), hostId = o => { let h = o, n = 0; while (n++ < 9 && mem(h)?.col && by.has(mem(h).col)) h = by.get(mem(h).col); return h.id; };
+      const cands = x => x && (x.kind === "here" || (x.kind === "again" && x.first.kind === "here")) ? here.filter(o => numIs(o, x.rr, x.no) && nameOk(x, o)).sort((a, b) => !!(a.copyOf || a.setupOf) - !!(b.copyOf || b.setupOf)) : [];
+      items.forEach((x, k) => {
+        const c = cands(x).filter(o => !used.has(o.id)), y = items[k + 1]?.chain ? items[k + 1] : x.chain ? items[k - 1] : null, hs = y ? new Set(cands(y).map(hostId)) : null;
+        const o = (hs && c.find(o => hs.has(hostId(o)))) || c[0]; if (o) { used.add(o.id); x.ordId = o.id; }
+      });
+      const rest = items.filter(x => !(x.kind === "again" && x.ordId)); rest.orderSeq = items.slice();
+      if (rest.every(x => x.kind === "here")) { const n = reorderColumns(items.map(x => x.ordId).filter(Boolean)); notice(n ? "The columns are in the order you typed." : "The columns were already in that order."); renderEntry(); renderTrainList(); return; }
+      setTimeout(() => addSeveralStep2(rest), 0); return;
     }
     setTimeout(() => addSeveralStep2(items), 0);
   });
@@ -5003,7 +5030,7 @@ function addSeveralStep2(items) {
   // unnumbered legs of this railroad, entered from another road's condensed table (City of Miami, South Wind): one can become a train being added
   const stubs = allTrainDocs().filter(x => !x.tables?.[T] && stubOf(x, S.tables) && stubRR(x, S.tables) === (t.rr || "")).sort((a, b) => (a.trainName || "").localeCompare(b.trainName || "") || (a.description || "").localeCompare(b.description || ""));
   const numOpts = [...add.map((x, i) => ({ v: "a" + i, label: `${x.rr} ${x.no}`, ph: x.ph })).filter(o => !o.ph), ...dupHere.map((x, i) => ({ v: "h" + i, label: `${x.rr} ${x.no} (on this table)` }))];
-  const anyExisting = exist.length > 0 || dupHere.length > 0;
+  const anyExisting = exist.length > 0 || (dupHere.length > 0 && !items.orderSeq);
   const short = x => Object.keys(x.tables || {}).map(k => tableById(k)).filter(Boolean).map(tb => `${tb.rr} ${tb.tableNo || "?"}`).join(", ") || "no table";
   const linkNote = x => x.cont && x.prev ? ` <span class="muted">· ${x.conn ? "connection" : "through cars"} ${x.cont === "<" ? "into" : "from"} ${esc(x.prev.rr + " " + x.prev.no)}</span>` : "";
   const status = x => (x.kind !== "ph" ? (y => y + linkNote(x)) : (y => y))(x.kind === "ph" ? `<span class="muted">no number printed: a placeholder column${x.prev ? `, ${x.conn ? (x.cont === "<" ? "connecting into" : "connecting from") : (x.cont === "<" ? "running into" : "running on from")} ${esc(x.prev.rr + " " + x.prev.no)} (${x.conn ? "a connection: passengers change" : "through cars"})` : ""}; match it to the real train later</span>` : x.kind === "again" ? `<span class="muted">again: a second column</span>` : x.kind === "new" ? `<span class="muted">new</span>` : x.kind === "here" ? `<span class="muted">already on this table</span>` : `<span style="color:var(--accent);font-weight:600">entered: ${esc(x.ex.length === 1 ? "Table " + short(x.ex[0]) : x.ex.length + " records")}</span>`);
@@ -5014,7 +5041,9 @@ function addSeveralStep2(items) {
     ${exist.some(x => x.ex.length > 1) ? `<p class="small" style="margin:8px 0 4px"><b>Some numbers match more than one train.</b> Pick the one meant:</p>${exist.filter(x => x.ex.length > 1).map(x => `<label class="row small" style="gap:6px">${esc(x.rr + " " + x.no)} <select data-sevpick="${exist.indexOf(x)}">${x.ex.map(e => `<option value="${esc(e.id)}">${esc(e.trainName || "(no name)")} · ${esc(where(e))}</option>`).join("")}</select></label>`).join("")}` : ""}
     ${stubs.length && numOpts.length ? `<details style="margin-top:8px"><summary class="small"><b>Unnumbered ${esc(t.rr)} legs from condensed tables (${stubs.length})</b></summary><p class="small muted" style="margin:4px 0">If one of these is a train you're adding, pick its number: it takes that number, comes in with its stops and keeps its links. Two legs given the same number become one train.</p>
     <div class="pick-list">${stubs.map(e => { const st = stopsElsewhere(e), a = st[0], z = st[st.length - 1]; return `<div class="pick-row" style="align-items:center"><select data-stubno="${esc(e.id)}" aria-label="Train number for this leg" style="flex:0 0 auto;width:auto"><option value="">Not one of these</option>${numOpts.map(o => `<option value="${o.v}">${esc(o.label)}</option>`).join("")}</select><span class="pick-st"><b>${esc(e.trainName || "(no name)")}</b>${e.description ? ` <span class="muted">${esc(e.description)}</span>` : ""}</span><span class="pick-t">${a && z ? `${esc(stName(a.stationId))} → ${esc(stName(z.stationId))}` : ""}</span></div>`; }).join("")}</div></details>` : ""}
+    ${items.orderSeq ? `<label class="row small" style="gap:6px;margin-top:8px"><input type="checkbox" id="dSevOrder" checked> Put the table's columns in the order typed</label>` : ""}
     <fieldset style="margin-top:10px"><legend>What to add</legend>
+      ${items.orderSeq ? `<label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="none"> Nothing: only put the columns in order (${esc(add.map(x => `${x.rr} ${x.no}`).join(", "))} ${add.length > 1 ? "aren't" : "isn't"} on this table and will be skipped)</label>` : ""}
       <label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="trains" ${anyExisting ? "checked" : ""}> The trains, with the stations and times of those already entered</label>
       <label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="here"> The trains, with their times at stations already on this table only (no new station rows)</label>
       <label class="row small" style="gap:6px"><input type="radio" name="dSevMode" value="numbers" ${anyExisting ? "" : "checked"}> Only the train numbers (blank columns)</label>
@@ -5028,9 +5057,11 @@ function addSeveralStep2(items) {
     const mode = document.querySelector('input[name="dSevMode"]:checked')?.value || "numbers";
     const P = new Set([...document.querySelectorAll("#dSevSt [data-stpick]:checked")].map(c => c.value));
     const exIds = chosenExisting(), exOn = exIds.filter(Boolean);
+    const reorder = () => { if (!items.orderSeq || !(mode === "none" || $("dSevOrder")?.checked)) return 0; return reorderColumns(items.orderSeq.filter(x => x.ordId || isOn(x)).map(x => x.ordId || x.done || idOfItem(x)).filter(Boolean)); };
+    if (mode === "none") { notice(reorder() ? "The columns are in the order you typed." : "The columns were already in that order."); render(); return; }
     if (mode === "stations") {
       const order = mergedStations([...exOn, ...stubIds()]).map(e => e.sid);
-      if (!order.length) return "None of these trains has stations entered yet.";
+      if (!order.length) return "None of these trains has stations entered yet."; reorder();
       const n = insertRowsInOrder(order, P); for (const sid of dbl) if (P.has(sid)) for (const r of (curTable().rows || []).filter(r => r.stationId === sid && !r.divider)) pairRow(r.rid);
       notice(n ? `Added ${n} station row${n === 1 ? "" : "s"}.` : "Those stations are all on this table already."); if (S.mode !== "grid") setMode("grid"); render(); return;
     }
@@ -5109,7 +5140,8 @@ function addSeveralStep2(items) {
     }
     // names typed with the numbers ("17 - The Missouri River Eagle") fill in trains that don't have one yet
     for (const x of items) { if (!x.name || !isOn(x) || x.done) continue; const tr = trainsInTable().find(tr => trRR(tr) === x.rr && tr.trainNo === x.no && !(tr.trainName || "").trim()); if (tr) edit(tr.id).trainName = x.name; }
-    const nAdd = useIds.length + newIds.length; if (!nAdd) { notice("Nothing added."); render(); return; }
+    const moved = reorder();
+    const nAdd = useIds.length + newIds.length; if (!nAdd) { notice(moved ? "The columns are in the order you typed." : "Nothing added."); render(); return; }
     notice(`Added ${nAdd} train${nAdd > 1 ? "s" : ""}${withStops && useIds.length ? ` (${useIds.length} brought in with ${filled} stop${filled === 1 ? "" : "s"})` : ""}${rowsAdded ? `, and ${rowsAdded} station row${rowsAdded === 1 ? "" : "s"}` : ""}.`);
     if (S.mode !== "grid") setMode("grid"); render();
     const first = [...useIds, ...newIds][0]; setTimeout(() => $("grid")?.querySelector(`th input[data-k="no"][data-train="${newIds[0] || first}"]`)?.focus(), 0);
@@ -5120,7 +5152,7 @@ function addSeveralStep2(items) {
   function chosenExisting() { return exist.map((x, i) => isOn(x) ? (document.querySelector(`[data-sevpick="${i}"]`)?.value || x.ex[0].id) : null); }
   const stubIds = () => [...document.querySelectorAll("[data-stubno]")].filter(x => x.value).map(x => x.dataset.stubno);
   const hereOf = x => { const c = trainsInTable().filter(o => trRR(o) === x.rr && o.trainNo === x.no && !o.setupOf && !o.copyOf); return (x.name && c.find(o => hasName(o, x.name))) || c.find(o => !x.name || !(o.trainName || "").trim()) || c[0]; };
-  const hereIds = () => dupHere.filter(isOn).map(x => hereOf(x)?.id).filter(Boolean);
+  const hereIds = () => items.orderSeq ? [] : dupHere.filter(isOn).map(x => hereOf(x)?.id).filter(Boolean);
   function idOfItem(x) { return x.resolved || (x.kind === "here" ? hereOf(x)?.id : null); }
   const below = sid => `<span style="display:flex;gap:4px"><button type="button" class="ghost small-btn" data-below="1" data-sid="${esc(sid)}" title="Tick this station and every station below it">Tick ↓</button><button type="button" class="ghost small-btn" data-below="0" data-sid="${esc(sid)}" title="Clear this station and every station below it">Clear ↓</button></span>`;
   const box = $("dSevSt");
@@ -5145,7 +5177,7 @@ function addSeveralStep2(items) {
   let firstDraw = true;
   const draw = () => {
     const mode = document.querySelector('input[name="dSevMode"]:checked')?.value;
-    $("dSevStWrap").hidden = mode === "numbers" || mode === "here";
+    $("dSevStWrap").hidden = mode === "numbers" || mode === "here" || mode === "none";
     const keep = new Map([...box.querySelectorAll("[data-stpick]")].map(c => [c.value, c.checked]));
     const list = mergedStations([...chosenExisting().filter(Boolean), ...stubIds(), ...hereIds()]);
     { const ids = [...chosenExisting().filter(Boolean), ...stubIds(), ...hereIds()]; for (const e of list) if (e.both && !dblSeen.has(e.sid) && canPair(e.sid)) { dblSeen.add(e.sid); if (autoPair(e.sid, ids)) dbl.add(e.sid); } }
