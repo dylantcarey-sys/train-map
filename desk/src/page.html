@@ -8107,6 +8107,10 @@ function renderTableView(el, t) {
     else if (only && only.some(x => !unNo(x))) only = only.filter(x => !unNo(x));
     // a repeat column of a train already in this column (62's Boston half on the TH&B table, Dylan Dec 28) isn't named twice
     { const ids = new Set(col.map(x => x.id)), dup = x => x.copyOf && ids.has(x.copyOf); if ((only || col).some(dup)) only = (only || col).filter(x => !dup(x)); }
+    // the number exactly as printed over the column ("5-19", "20-6"; Dylan, Jan 1, 2027): only the trains it names are in the heading;
+    // the connections printed above or below them are on the button's tooltip and keep their times in the column
+    const colNo = (col.map(x => x.tables?.[t.id]?.colNo).find(Boolean) || "").trim(), noParts = colNo ? colNo.split(/\s*[-–]\s*/).map(n => ({ n, tr: col.find(x => trRR(x) === t.rr && x.trainNo === n) || col.find(x => x.trainNo === n) })) : [];
+    if (colNo) { const hit = noParts.map(x => x.tr).filter(Boolean); if (hit.length) only = hit; }
     const named = only || col;
     const names = col.noHeading ? [] : col.heading ? [col.heading] : auto ? [auto] : [], fqs = new Set(named.map(x => x.frequency || "Daily"));
     // one frequency for the whole column when they all match; otherwise name the train it belongs to
@@ -8115,7 +8119,7 @@ function renderTableView(el, t) {
     // signs printed over the column, for the whole run (⊙ ◆ on NH Table 9; Dylan, Dec 23): the column's headMark
     const hm = [...new Set(col.map(x => x.tables?.[t.id]?.headMark).filter(Boolean))].join(" ");
     if (hm) for (const m of [...hm.replace(/\s+/g, "")]) used.add(m);
-    return `<th class="tv-c">${hm ? `<div class="tv-hm">${esc(hm)}</div>` : ""}${names.length || !S.viewOnly ? `<div class="tv-nm">${esc(names.join(" / "))}${S.viewOnly ? "" : ` <button class="ghost tv-edit" data-colname="${esc(key)}" title="Change this column's heading" aria-label="Change the heading">✎</button>`}</div>` : ""}${(only || col).map(tr => `<button class="tv-no" data-trview="${esc(tr.id)}" title="Open on the Trains page">${esc(noOf(tr))}</button>`).join(`<span class="tv-sep">·</span>`)}${fq.map(f => `<span class="tv-fq">${esc(f)}</span>`).join("")}</th>`;
+    return `<th class="tv-c">${hm ? `<div class="tv-hm">${esc(hm)}</div>` : ""}${names.length || !S.viewOnly ? `<div class="tv-nm">${esc(names.join(" / "))}${S.viewOnly ? "" : ` <button class="ghost tv-edit" data-colname="${esc(key)}" title="Change this column's heading" aria-label="Change the heading">✎</button>`}</div>` : ""}${colNo ? noParts.map(x => x.tr ? `<button class="tv-no" data-trview="${esc(x.tr.id)}" title="${esc(`Open No. ${x.n} on the Trains page. In this column: ${col.map(noOf).filter((n, i, a) => a.indexOf(n) === i).join(", ")}`)}">${esc(x.n)}</button>` : `<span class="tv-no">${esc(x.n)}</span>`).join("-") : (only || col).map(tr => `<button class="tv-no" data-trview="${esc(tr.id)}" title="Open on the Trains page">${esc(noOf(tr))}</button>`).join(`<span class="tv-sep">·</span>`)}${fq.map(f => `<span class="tv-fq">${esc(f)}</span>`).join("")}</th>`;
   };
   // a table printed as side-by-side panels (Westbound No. 17 | Eastbound No. 18 on AT&SF Table A): a section line marked "new panel" starts the next one.
   // Each panel lists only the columns with times in it; a section line's heading ("Connecting service") prints across the panel.
@@ -8171,12 +8175,15 @@ function colHeadingDialog(T, id) {
     <p class="small muted">For the column with ${col.map(x => esc(trLabel(x))).join(", ")} on ${esc(tableName(tableById(T)))}.</p>
     <label class="f"><span>Heading</span><input id="dColHead" value="${esc(cur)}" placeholder="${esc(auto || "e.g. Silver Meteor")}" autocomplete="off"></label>
     <p class="small muted" style="margin:2px 0 0">Leave blank to use the main train's name${auto ? ` (${esc(auto)})` : ""}.</p>
+    <label class="f" style="margin-top:8px"><span>Number printed over the column</span><input id="dColNo" value="${esc(col.map(x => x.tables?.[T]?.colNo).find(Boolean) || "")}" placeholder="e.g. 5-19" autocomplete="off"></label>
+    <p class="small muted" style="margin:2px 0 0">Leave blank to list every train in the column.</p>
     <label class="row small" style="gap:6px;margin-top:6px"><input type="checkbox" id="dColNone" ${col.noHeading ? "checked" : ""}> No heading: an unnamed train</label>
     <label class="f" style="margin-top:8px"><span>Signs over the column</span><input id="dColMark" value="${esc([...new Set(col.map(x => x.tables?.[T]?.headMark).filter(Boolean))].join(" "))}" placeholder="e.g. ⊙ ◆" autocomplete="off"></label>
     <p class="small muted" style="margin:2px 0 0">Signs printed at the head of the column that apply to the whole run (not to one station).</p>`, "Save", () => {
     const v = $("dColHead").value.trim(), none = $("dColNone").checked, hm = $("dColMark").value.trim();
     for (const x of col) if (x.tables?.[T]?.headMark) delete edit(x.id).tables[T].headMark;
     if (hm) edit(id).tables[T].headMark = hm;
+    const cno = $("dColNo").value.trim(); for (const x of col) if (x.tables?.[T]?.colNo) delete edit(x.id).tables[T].colNo; if (cno) edit(id).tables[T].colNo = cno;
     for (const x of col) if (x.tables?.[T]?.colName || x.tables?.[T]?.colNone) { const w = edit(x.id); delete w.tables[T].colName; delete w.tables[T].colNone; }
     if (none) edit(id).tables[T].colNone = true; else if (v) edit(id).tables[T].colName = v;
     renderEntry();
