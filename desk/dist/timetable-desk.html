@@ -8601,7 +8601,8 @@ function renderTableView(el, t) {
     const auto = colAutoName(col, t.id);
     // unnumbered connecting legs put in a numbered train's column (LIRR Penn Station / Flatbush Avenue legs to Jamaica) aren't named in the heading:
     // the Guide heads the column with the train's number only (Dylan, Dec 26). Their times still show in the column.
-    const unNo = x => !!(x.unnumbered && !x.trainNo);
+    // The same goes for placeholders with no number yet (B&O and C&O connections at Cincinnati in the Pocahontas's column, N&W Table 1; Dylan, Dec 31).
+    const unNo = x => !!((x.unnumbered || x.placeholder) && !x.trainNo);
     if (!only && col.some(x => !unNo(x))) only = col.filter(x => !unNo(x));
     else if (only && only.some(x => !unNo(x))) only = only.filter(x => !unNo(x));
     // a repeat column of a train already in this column (62's Boston half on the TH&B table, Dylan Dec 28) isn't named twice
