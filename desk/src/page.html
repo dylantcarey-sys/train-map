@@ -731,7 +731,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
     if (!(el instanceof HTMLInputElement) || !/^(text|search|)$/.test(el.type) || el.readOnly || Date.now() - lastPointer < 400) return;
     if (!el.closest("#entry, .sheet, .rrlines, #tlRows, #bkRows, #msRows")) return;
     const v0 = el.value; setTimeout(() => { if (document.activeElement === el && el.value && el.value === v0) { try { el.select(); } catch {} } }, 0); }, true); }
-window.__deskHook = () => ({ settleLinks, edit, isCommuter, isRegional, commuterRule, commuterAuto, sbBuild, tableDialog, combinedRunHTML, trainDoc, columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, buildService, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
+window.__deskHook = () => ({ settleLinks, clearStopZones, trainIssues, edit, isCommuter, isRegional, commuterRule, commuterAuto, sbBuild, tableDialog, combinedRunHTML, trainDoc, columnDialog, carryTrainsInto, linkSplit, carryData, compareData, newStationGroups, throughPlan, syncPlan, setTrainStatus, tblStatus, openElsewhere, tablesLinesDialog, bulkTablesDialog, carrySource, milesSumDialog, carryData, carryTable, carryHTML, finishPlan, runFinish, allTrainDocs, trainRun, masterProblems, trRR, tStatus, trainIssues, S, lkSplitRR, addSeveralDialog, setMode, render, joinLegStops, tableColumns, trainsInTable, timeOrder, setTableStops, tStops, edit, trainDoc, compactTrain, buildCSV, buildService, rrList: () => S.railroads.map(r => ({ abbrev: r.abbrev, name: r.common || r.name, fullName: r.name || "", other: r.otherNames || "", color: r.color || "" })) });
 // weekday-only service reads "Monday through Friday" (older entries said "Daily except Saturday and Sunday")
 // one wording for day lists ("Mondays, Wednesdays, and Fridays" -> "Monday, Wednesday and Friday only"); other text is left as typed
 const canonDays = v => Core.normDays(v || "");
@@ -1671,6 +1671,12 @@ const tableById = id => S.tables.find(x => x.id === id);
 // a table row can carry its own zone (Dodge City: Central arriving from Chicago, Mountain going west), ahead of the station's
 const rowTzCache = new WeakMap();
 const rowTzOf = (s, tables) => { if (!s.rid) return ""; const tb = tables ? tables.get(s.tableId) : tableById(s.tableId); if (!tb?.rows) return ""; let m = rowTzCache.get(tb); if (!m) { m = new Map(tb.rows.filter(r => r.tz).map(r => [r.rid, r.tz])); rowTzCache.set(tb, m); } return m.get(s.rid) || ""; };
+// a zone set on a row is for every train on it: zones the stops carry themselves (copied from another guide) give way,
+// else they'd win over the row's and the stops would read out of time order (B&O 6 at La Paz; Dylan, Jan 1, 2027)
+function clearStopZones(tid, rid) {
+  const own = x => x.tableId === tid && x.rid === rid && x.tz;
+  for (const id of new Set([...S.trains.keys(), ...S.work.keys()])) { const w = trainDoc(id); if (!w || w._deleted || !(w.stops || []).some(own)) continue; for (const x of edit(id).stops) if (own(x)) x.tz = ""; }
+}
 const stopTz = (s, tables) => s.tz || rowTzOf(s, tables) || S.stById.get(s.stationId)?.tz || (tables ? tables.get(s.tableId) : tableById(s.tableId))?.tz || "ET";
 // which table's times control when two tables print different times for one stop: the more recently dated table
 // (both dated), else a numbered table over a condensed one; otherwise the table placed first keeps its times
@@ -5037,12 +5043,12 @@ function stationRowDialog(r, sid0) {
         <label class="f" style="grid-column:1/-1"><span>Note for the fix</span><input id="fxNote" value="${esc(fix?.note || "")}" placeholder="e.g. La Plata is in Missouri; Guide p. 442"></label>
       </div>
       ${fix ? `<button type="button" class="small-btn" id="fxClear" title="Take it off the list (once it's fixed in ArcGIS, or if it was a mistake)">Remove this flag</button>` : ""}</fieldset>` : ""}
-    ${r && t ? `<fieldset><legend>Time zone on this row</legend><p class="small muted" style="margin:0 0 6px">For a station printed in a different zone on one row of this table (Dodge City: Central arriving from Chicago, Mountain on the row going west). Trains' own zones on a stop still win.</p>
+    ${r && t ? `<fieldset><legend>Time zone on this row</legend><p class="small muted" style="margin:0 0 6px">For a station printed in a different zone on one row of this table (Dodge City: Central arriving from Chicago, Mountain on the row going west). It applies to every train on the row; a train can still be given its own zone on its stop afterwards.</p>
       <select id="esRowTz"><option value="">Station's zone${st?.tz ? ` (${esc(st.tz)})` : ""}</option>${TZS.map(z => `<option ${z === r.tz ? "selected" : ""}>${z}</option>`).join("")}</select></fieldset>` : ""}
     ${r && t ? `<fieldset><legend>${ns || orig ? "Or swap in a different station" : "Swap in a different station"}</legend>
       <p class="small muted" style="margin:0 0 6px">For a wrong pick (the station itself is right in ArcGIS, it's just not this one): this row on ${esc(tnum(t))} and the stops of its trains here change to the station you pick. Other tables aren't touched.</p>
       <input id="esSwap" placeholder="Search the station list…" autocomplete="off" style="width:100%"></fieldset>` : ""}`, ns || orig || r ? "Save" : "Close", async () => {
-    if (r && $("esRowTz") && ($("esRowTz").value || "") !== (r.tz || "")) { const v = $("esRowTz").value; mutateTable(tb => { const x = tb.rows.find(q => q.rid === r.rid); if (x) { if (v) x.tz = v; else delete x.tz; } }); renderEntry(); }
+    if (r && $("esRowTz") && ($("esRowTz").value || "") !== (r.tz || "")) { const v = $("esRowTz").value; mutateTable(tb => { const x = tb.rows.find(q => q.rid === r.rid); if (x) { if (v) x.tz = v; else delete x.tz; } }); clearStopZones(t.id, r.rid); renderEntry(); }
     if (orig) {
       const v = { name: $("fxName").value.trim(), town: $("fxTown").value.trim(), state: $("fxState").value.trim().toUpperCase(), tz: $("fxTz").value }, note = $("fxNote").value.trim();
       const diff = Object.fromEntries(Object.entries(v).filter(([k, x]) => x && x !== orig[k]));
@@ -6181,7 +6187,7 @@ async function carryTrainsInto(src, t, tid, only, { mode = "start", asRR = "", u
     if (trainDoc(id)?.tables?.[tid]) continue;   // already on this table
     // from a table this one wasn't started from (the other direction, Dylan Dec 27): its row ids are put on this table's rows
     const rmap = new Map(), rowOf = s => { if (!rowMap) return s.rid; if (!rmap.has(s.rid)) rmap.set(s.rid, rowMap(o.copyOf ? (d.trains.find(x => x.id === o.copyOf) || o) : o, s)); return rmap.get(s.rid); };
-    const stops = (o.stops || []).filter(s => s.tableId === t.id && rowOf(s)).map(s => { const c = structuredClone(s); c.tableId = tid; c.rid = rowOf(s); if (unconf && (c.arr || c.dep || c.pass)) c.unconf = true; return c; });
+    const stops = (o.stops || []).filter(s => s.tableId === t.id && rowOf(s)).map(s => { const c = structuredClone(s); c.tableId = tid; c.rid = rowOf(s); if (c.tz) { const rz = rowTzOf(c); if (rz && rz !== c.tz && rz !== (t.rows || []).find(r => r.rid === s.rid)?.tz) delete c.tz; } if (unconf && (c.arr || c.dep || c.pass)) c.unconf = true; return c; });
     // an arriving and a leaving row there on one row here: one stop with both times (they were two stops on one row, and only the first showed; Dylan, Dec 29)
     for (let k = 1; k < stops.length; k++) { const a = stops[k - 1], b = stops[k]; if (a.rid !== b.rid || a.stationId !== b.stationId || a.pass || b.pass) continue;
       stops.splice(k - 1, 2, { ...b, ...a, arr: a.arr || b.arr || "", dep: a.dep || b.dep || "", single: !(a.arr || b.arr) && !!a.single, mark: [...new Set([a.mark, b.mark].filter(Boolean))].join(" ") }); k--; }
@@ -7675,15 +7681,19 @@ function roleCheck(list) {
 // listed in order, each stop comes a little after the one before it (on one clock, going past midnight as often as
 // the run needs, so a train of 24 hours or more is fine); a step that would mean going nearly all the way round the
 // clock to the next stop (16 hours or more between two stops) means a stop is out of place
+// a long wait for the next stop is right when the stops are far apart: a connection printed with only its big stations
+// (San Francisco to Ogden, 18 hours; N&W Table 4, Nov 1968). 15 mph or more in a straight line counts as running.
+const farEnough = (a, b, mins) => { const p = S.stById.get(a.stationId), q = S.stById.get(b.stationId); if (p?.lon == null || q?.lon == null || p === q) return false;
+  return Math.hypot((p.lon - q.lon) * Math.cos(p.lat * Math.PI / 180), p.lat - q.lat) * 69 >= 15 * mins / 60; };
 function outOfOrder(list, tables) {
   if (sectionNames(list).length) return sectionPaths(list).some(p => outOfOrder(p.stops.map(x => ({ ...x, section: "" })), tables));
-  const ks = [];
+  const ks = [], at = [];
   for (const x of list) {
     if (!x.stationId || x.pass) continue;
-    for (const f of ["arr", "dep"]) if (x[f]) ks.push(((Core.toMin(x[f]) + (Core.TZ_OFF[timeTz(x, f, tables || undefined)] ?? 0)) % 1440 + 1440) % 1440);
+    for (const f of ["arr", "dep"]) if (x[f]) { at.push(x); ks.push(((Core.toMin(x[f]) + (Core.TZ_OFF[timeTz(x, f, tables || undefined)] ?? 0)) % 1440 + 1440) % 1440); }
   }
   if (ks.length < 2) return false;
-  for (let i = 1; i < ks.length; i++) if ((ks[i] - ks[i - 1] + 1440) % 1440 >= 16 * 60) return true;
+  for (let i = 1; i < ks.length; i++) { const g = (ks[i] - ks[i - 1] + 1440) % 1440; if (g >= 16 * 60 && !farEnough(at[i - 1], at[i], g)) return true; }
   return false;
 }
 // a time typed with am/pm the wrong way round: going to it and on from it takes a full day or more, but 12 hours later fits between its neighbours
@@ -7699,7 +7709,7 @@ function amPmSlip(list, tables) {
   for (let i = 1; i < ks.length - 1; i++) {
     if (ks[i - 1].s === ks[i].s || ks[i + 1].s === ks[i].s) continue;   // arrival/departure pairs at one stop are checked through their neighbours
     const g = gap(ks[i - 1].k, ks[i].k) + gap(ks[i].k, ks[i + 1].k);
-    if (g >= 1440 && gap(ks[i - 1].k, ks[i + 1].k) < 12 * 60) {
+    if (g >= 1440 && gap(ks[i - 1].k, ks[i + 1].k) < 12 * 60 && !(farEnough(ks[i - 1].s, ks[i].s, gap(ks[i - 1].k, ks[i].k)) && farEnough(ks[i].s, ks[i + 1].s, gap(ks[i].k, ks[i + 1].k)))) {
       const t = (Core.toMin(ks[i].s[ks[i].f]) + 720) % 1440, k2 = (ks[i].k + 720) % 1440;
       const fits = gap(ks[i - 1].k, k2) + gap(k2, ks[i + 1].k) === gap(ks[i - 1].k, ks[i + 1].k);
       return { s: ks[i].s, f: ks[i].f, alt: fits ? `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}` : "" };
